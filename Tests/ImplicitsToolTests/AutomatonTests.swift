@@ -33,11 +33,13 @@ struct AutomatonTests {
     var me = TestAutomaton()
     me.addPattern(["a", .optional("b"), "c"], value: 1)
     me.addPattern(["a", "c"], value: 2)
+    me.addPattern([.optional("b"), "b"], value: 3)
 
     me.check("abc", expected: [1])
     me.check("ac", expected: [1, 2])
     me.check("a1c", expected: [])
     me.check("abcd", expected: [])
+    me.check("b", expected: [3])
   }
 
   @Test func nested() {
@@ -77,6 +79,8 @@ struct AutomatonTests {
     me.check("ba", expected: [2])
     me.check("bad", expected: [])
     me.check("a" + alphabet, expected: [])
+    // The start, a state for each first letter, and a state for each later letter in each order.
+    #expect(me.stateCount == 1 + 26 + 25 + 25)
   }
 
   @Test func `zero or more`() {
@@ -107,6 +111,30 @@ struct AutomatonTests {
     me.check("abbbbbbbcd", expected: [2, 3])
     me.check("abbbd", expected: [])
   }
+
+  @Test func `zero or more repeats only its own group`() {
+    var me = TestAutomaton()
+    me.addPattern("aa", value: 1)
+    me.addPattern("a*", value: 2)
+    me.addPattern("c?(de)*", value: 3)
+
+    me.check("aa", expected: [1, 2])
+    me.check("aaa", expected: [2])
+    me.check("cdede", expected: [3])
+    me.check("dec", expected: [])
+    me.check("dee", expected: [])
+  }
+
+  @Test func `long pattern`() {
+    let count = 100
+    var me = TestAutomaton()
+    me.addPattern(.sequence(Array(repeating: "ab?c*", count: count)), value: 1)
+
+    me.check(String(repeating: "a", count: count), expected: [1])
+    me.check(String(repeating: "abcc", count: count), expected: [1])
+    me.check(String(repeating: "a", count: count - 1), expected: [])
+    me.check(String(repeating: "a", count: count + 1), expected: [])
+  }
 }
 
 extension TestAutomaton {
@@ -117,8 +145,41 @@ extension TestAutomaton {
 
 extension TestAutomaton.Pattern:
   ExpressibleByUnicodeScalarLiteral,
-  ExpressibleByExtendedGraphemeClusterLiteral {
-  public init(extendedGraphemeClusterLiteral value: Character) {
-    self = .exact(value)
+  ExpressibleByExtendedGraphemeClusterLiteral,
+  ExpressibleByStringLiteral {
+  /// `ab?(cd)*`: a letter matches itself, `?` and `*` apply to the letter or group before them.
+  /// A string that is not written this way fails the test.
+  public init(stringLiteral value: String) {
+    var rest = value[...]
+    self = Self.sequence(parsing: &rest, of: value, isGroup: false)
+  }
+
+  private static func sequence(
+    parsing rest: inout Substring, of literal: String, isGroup: Bool
+  ) -> Self {
+    var items = [Self]()
+    while let character = rest.popFirst() {
+      switch character {
+      case "?", "*":
+        if let item = items.popLast() {
+          items.append(character == "?" ? .optional(item) : .zeroOrMore(item))
+        } else {
+          Issue.record("Nothing before \(character) in pattern \(literal)")
+        }
+      case "(":
+        items.append(sequence(parsing: &rest, of: literal, isGroup: true))
+      case ")":
+        if isGroup {
+          return .sequence(items)
+        }
+        Issue.record("No ( for ) in pattern \(literal)")
+      default:
+        items.append(.exact(character))
+      }
+    }
+    if isGroup {
+      Issue.record("No ) for ( in pattern \(literal)")
+    }
+    return .sequence(items)
   }
 }
