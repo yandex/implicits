@@ -61,7 +61,7 @@ public struct Automaton<T: Hashable, Value> {
 
   /// Key of a state created while adding a pattern: the state it copies and where the new
   /// pattern is. `base` is nil when there is nothing to copy.
-  private struct Layer: Hashable {
+  fileprivate struct Layer: Hashable {
     var base: Int?
     var positions: BitSet
   }
@@ -78,7 +78,20 @@ public struct Automaton<T: Hashable, Value> {
 
     var symbols = [T]()
     /// An edge leads from a position to each position that can come right after it.
-    var following: AdjacencyMatrix
+    var following = AdjacencyMatrix()
+  }
+
+  /// Working memory of adding a pattern. `addPatterns` allocates it once for all its patterns.
+  fileprivate struct Scratch {
+    private var positions = Positions()
+    /// The states created for the pattern that is being added.
+    private var layers = [Layer: Int]()
+    /// The created states the pattern is not continued from yet. Empty between patterns: a
+    /// pattern is added when `takePending` has nothing left.
+    private var pending = [(state: Int, positions: BitSet)]()
+    /// The positions of each symbol among those reachable from one state. Empty between
+    /// states: `takeGroup` takes out every group that `group` makes.
+    private var bySymbol = [T: BitSet]()
   }
 
   private var states = [State()]
@@ -90,27 +103,36 @@ public struct Automaton<T: Hashable, Value> {
 
   public init() {}
 
-  /// Adds a new pattern to the automaton with the specified value.
+  /// Adds a new pattern to the automaton with the specified value. To add many patterns use
+  /// `addPatterns`, which is more efficient.
   public mutating func addPattern(_ pattern: Pattern, value: Value) {
-    let (positions, whole) = Positions.numbering(pattern)
+    var scratch = Scratch()
+    addPattern(pattern, value: value, scratch: &scratch)
+  }
+
+  /// Adds new patterns to the automaton, each with its value. This is more efficient than
+  /// adding them one by one: the working memory is allocated once for all of them.
+  public mutating func addPatterns(_ patterns: some Sequence<(Pattern, Value)>) {
+    var scratch = Scratch()
+    for (pattern, value) in patterns {
+      addPattern(pattern, value: value, scratch: &scratch)
+    }
+  }
+
+  private mutating func addPattern(_ pattern: Pattern, value: Value, scratch: inout Scratch) {
+    let whole = scratch.start(pattern)
     if whole.isSkippable {
       states[0].values.append(value)
     }
-    var layers = [Layer: Int]()
-    var pending = [(state: Int, positions: BitSet)]()
-    var bySymbol = [T: BitSet]()
     func advance(from state: Int, to reachable: some Collection<Int>) {
-      for position in reachable {
-        bySymbol[positions.symbols[position], default: BitSet()].insert(position)
-      }
+      scratch.group(reachable)
       for position in reachable {
         // Positions with one symbol are handled together, at the first of them.
-        let symbol = positions.symbols[position]
-        guard let next = bySymbol.removeValue(forKey: symbol) else { continue }
+        guard let (symbol, next) = scratch.takeGroup(at: position) else { continue }
         let base = states[state].transitions[symbol]
         let layer = Layer(base: base, positions: next)
         let target: Int
-        if let created = layers[layer] {
+        if let created = scratch[created: layer] {
           target = created
         } else {
           let values = next.isDisjoint(with: whole.last) ? [] : [value]
@@ -122,9 +144,9 @@ public struct Automaton<T: Hashable, Value> {
           } else {
             // `base` stays as it is: other inputs may lead to it without matching this pattern.
             target = addCopy(of: base, values: values)
-            layers[layer] = target
+            scratch[created: layer] = target
           }
-          pending.append((state: target, positions: next))
+          scratch.addPending(state: target, positions: next)
         }
         if target != base {
           if let base {
@@ -136,8 +158,8 @@ public struct Automaton<T: Hashable, Value> {
       }
     }
     advance(from: 0, to: whole.first)
-    while let (state, current) = pending.popLast() {
-      advance(from: state, to: positions.following.successors(of: current))
+    while let (state, reachable) = scratch.takePending() {
+      advance(from: state, to: reachable)
     }
   }
 
@@ -176,11 +198,11 @@ public struct Automaton<T: Hashable, Value> {
 }
 
 extension Automaton.Positions {
-  /// The positions of `pattern` and the part that is all of it.
-  static func numbering(_ pattern: Automaton.Pattern) -> (positions: Self, whole: Part) {
-    var positions = Self(following: AdjacencyMatrix(size: pattern.symbolCount))
-    let whole = positions.add(pattern)
-    return (positions, whole)
+  /// Replaces the positions with those of `pattern`. Returns the part that is all of it.
+  mutating func number(_ pattern: Automaton.Pattern) -> Part {
+    symbols.removeAll(keepingCapacity: true)
+    following.removeEdges(resizingTo: pattern.symbolCount)
+    return add(pattern)
   }
 
   private mutating func add(_ pattern: Automaton.Pattern) -> Part {
@@ -215,6 +237,47 @@ extension Automaton.Positions {
       }
       return whole
     }
+  }
+}
+
+extension Automaton.Scratch {
+  /// Makes the memory ready for `pattern`, keeping what is allocated. Returns the part of the
+  /// pattern that is all of it.
+  mutating func start(_ pattern: Automaton.Pattern) -> Automaton.Positions.Part {
+    layers.removeAll(keepingCapacity: true)
+    return positions.number(pattern)
+  }
+
+  /// The state created for `layer`, nil when there is none.
+  subscript(created layer: Automaton.Layer) -> Int? {
+    get { layers[layer] }
+    set { layers[layer] = newValue }
+  }
+
+  /// Puts `reachable` into groups by symbol.
+  mutating func group(_ reachable: some Collection<Int>) {
+    for position in reachable {
+      bySymbol[positions.symbols[position], default: BitSet()].insert(position)
+    }
+  }
+
+  /// The symbol at `position` with its group, nil when the group is already taken.
+  mutating func takeGroup(at position: Int) -> (symbol: T, positions: BitSet)? {
+    let symbol = positions.symbols[position]
+    guard let group = bySymbol.removeValue(forKey: symbol) else { return nil }
+    return (symbol, group)
+  }
+
+  /// Leaves `state`, which the pattern reaches at `positions`, to be continued from later.
+  mutating func addPending(state: Int, positions: BitSet) {
+    pending.append((state: state, positions: positions))
+  }
+
+  /// A state to continue from and the positions that can come next there, nil when no state
+  /// is left.
+  mutating func takePending() -> (state: Int, reachable: AdjacencyMatrix.Successors)? {
+    guard let (state, current) = pending.popLast() else { return nil }
+    return (state, positions.following.successors(of: current))
   }
 }
 
@@ -295,12 +358,14 @@ private struct AdjacencyMatrix {
     }
   }
 
-  private var size: Int
+  private var size = 0
   /// Bit `source * size + target` is set when an edge leads from `source` to `target`.
   private var edges = BitSet()
 
-  init(size: Int) {
+  /// Removes the edges and makes the graph one on `size` nodes.
+  mutating func removeEdges(resizingTo size: Int) {
     self.size = size
+    edges.removeAll(keepingCapacity: true)
   }
 
   /// Adds an edge from each of `sources` to each of `targets`.
@@ -390,6 +455,10 @@ private struct BitSet: Hashable, Collection {
     }
     let index = Index(word: word, bit: rest.trailingZeroBitCount)
     return self[index] < end ? index : nil
+  }
+
+  mutating func removeAll(keepingCapacity keepCapacity: Bool) {
+    words.removeAll(keepingCapacity: keepCapacity)
   }
 
   mutating func insert(_ member: Int) {
