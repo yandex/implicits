@@ -79,6 +79,7 @@ enum SemaTree<Syntax> {
       effects: ClosureEffects<Syntax>, body: [CodeBlockItem]
     )
     case implicitMap(from: ImplicitKey, to: ImplicitKey)
+    case spread(type: String)
     case implicit(Implicit)
     case unresolvedIfConfigBlock(condition: Syntax, body: [CodeBlockItem])
   }
@@ -267,6 +268,8 @@ extension SemaTree.CodeBlockItemNode {
       )
     case let .implicitMap(from: from, to: to):
       .implicitMap(from: from, to: to)
+    case let .spread(type: type):
+      .spread(type: type)
     case let .unresolvedIfConfigBlock(condition: condition, body: body):
       .unresolvedIfConfigBlock(
         condition: transform(condition),

@@ -17,6 +17,9 @@ enum ImplicitKeyword {
   enum Annotation {
     static let implicit = "Implicit"
     static let implicitable = "Implicitable"
+    static let spreadable = "Spreadable"
+    static let given = "Given"
+    static let spread = "Spread"
   }
 
   enum Map {

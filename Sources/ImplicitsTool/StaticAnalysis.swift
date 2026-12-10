@@ -91,6 +91,10 @@ public enum StaticAnalysis {
       diagnostics: &diagnostics
     )
 
+    let localSpreadTable = SpreadTable.build(syntaxTrees.map(\.content))
+    var spreadTable = localSpreadTable
+    spreadTable.merge(dependencies.flatMap(\.spreadables))
+
     let reqGraph = buildRequirementsGraph(
       sema: Array(zip(syntaxTrees, semaTrees)),
       diagnostics: &diagnostics,
@@ -98,7 +102,8 @@ public enum StaticAnalysis {
         (symbol.info.mapSyntax { .external($0) }, symbol.requirements)
       }} + dependencies.flatMap { $0.testableSymbols.map { symbol in
         (symbol.info.mapSyntax { .external($0) }, symbol.requirements)
-      }}
+      }},
+      spreadTable: spreadTable
     )
     let checked = reqGraph.resolveRequirements(
       diagnostics: &diagnostics,
@@ -155,7 +160,8 @@ public enum StaticAnalysis {
       definedKeypathKeys: supportFile.keys
         .filter { $0.visibility.moreOrEqualVisible(than: .package) }
         .map { .init(name: $0.name, type: $0.type) },
-      reexportedModules: reexportedModules.map(\.moduleName)
+      reexportedModules: reexportedModules.map(\.moduleName),
+      spreadables: spreadTable.exported(localSpreadTable.types.keys)
     )
 
     return Result(

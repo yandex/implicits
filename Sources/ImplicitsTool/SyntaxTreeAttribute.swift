@@ -9,6 +9,18 @@ extension SyntaxTree.Attribute {
     simpleIdentifier == ImplicitKeyword.Annotation.implicit
   }
 
+  var isSpreadable: Bool {
+    simpleIdentifier == ImplicitKeyword.Annotation.spreadable
+  }
+
+  var isGiven: Bool {
+    simpleIdentifier == ImplicitKeyword.Annotation.given
+  }
+
+  var isSpread: Bool {
+    simpleIdentifier == ImplicitKeyword.Annotation.spread
+  }
+
   var isImplicitSpi: Bool {
     guard
       simpleIdentifier == ImplicitKeyword.SwiftAttribute.spi,

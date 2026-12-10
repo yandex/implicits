@@ -677,9 +677,19 @@ enum SemaTreeBuilder<
         context: &context
       )
     }
+    if attributes.contains(where: \.isSpread) {
+      // Same inference as `@Implicit`: written type, `T(...)`, a typed local,
+      // parameter or `self.member`; anything else asks for an explicit type.
+      if let type = binding.type {
+        nestedNodes.append(.init(syntax: syntax, node: .spread(type: type.description)))
+      } else if let initializer = binding.initializer,
+                let type = context.resolveVariableType(initializer.value, syntax: syntax) {
+        nestedNodes.append(.init(syntax: syntax, node: .spread(type: type.description)))
+      }
+    }
     let implicit = analyzeBindingForImplicit(
       binding,
-      attributes: attributes,
+      attributes: attributes.filter { !$0.isSpread },
       context: &context
     )
     if let implicit {

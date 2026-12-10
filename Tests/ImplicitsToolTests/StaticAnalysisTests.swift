@@ -126,6 +126,17 @@ struct StaticAnalysisTests {
   @Test func `requirements trace`() {
     verify(file: "graph_trace.swift", traceUnresolved: true)
   }
+
+  @Test func spread() {
+    verify(file: "spread.swift")
+  }
+
+  @Test func `spread across modules`() {
+    verify(
+      files: ["spread_cross_module.swift"],
+      dependencies: [(modulename: "SpreadOwner", files: ["spread_owner_module.swift"])]
+    )
+  }
 }
 
 private let anotherModule = (modulename: "AnotherModule", files: ["another_module.swift"])
