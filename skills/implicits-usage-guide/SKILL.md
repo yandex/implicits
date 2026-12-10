@@ -109,6 +109,23 @@ struct View {
 }
 ```
 
+## Spreading a Graph
+
+A graph that provides several fields marks them once; creators spread it in one line:
+```swift
+@Spreadable
+final class PolicyGraph {
+  @Given(\.passmanEnabled) let passmanEnabled: ObservableVariable<Bool>
+  @Given let syncSettings: SyncSettings   // type key: explicit type required
+  @Spread let network: NetworkGraph       // nested @Spreadable: its givens too
+}
+
+@Spread var policy = PolicyGraph()        // writes every given into the current scope
+@Spread @Implicit var graph = Graph()     // also writes the graph itself
+```
+Fields are read once at the spread line. Markers go in the type body, not extensions; no `lazy` givens. Spread and an
+explicit `@Implicit` of the same key: the later wins.
+
 ## `withScope` Alternative
 
 `withScope` handles scope lifecycle when indentation isn't a problem and the body is small:
