@@ -17,12 +17,14 @@ struct Graph {
   @Spread var inner: Inner = Inner()
 }
 
+// expected-error@+1 {{Spread of 'Dup' provides 'A' more than once}}
 @Spreadable
 struct Dup {
   @Given var a1: A = A()
   @Given var a2: A = A()
 }
 
+// expected-error@+1 {{Cyclic spread: Cyc1 -> Cyc2 -> Cyc1}}
 @Spreadable
 final class Cyc1 {
   @Given var a: A = A()
@@ -30,6 +32,7 @@ final class Cyc1 {
   init(o: Cyc2) { other = o }
 }
 
+// expected-error@+1 {{Cyclic spread: Cyc2 -> Cyc1 -> Cyc2}}
 @Spreadable
 final class Cyc2 {
   @Spread var back: Cyc1
@@ -56,9 +59,16 @@ private func ok(graph: Graph) {
 private func spreadAndImplicit(graph: Graph) {
   let scope = ImplicitScope()
   defer { scope.end() }
-  @Implicit() @Spread var g: Graph = graph
+  @Spread @Implicit() var g: Graph = graph
   consumer(scope)
   consumerOfGraph(scope)
+}
+
+private func spreadInsideImplicit(graph: Graph) {
+  let scope = ImplicitScope()
+  defer { scope.end() }
+  // expected-error@+1 {{'@Spread' must be outermost when combined with '@Implicit'}}
+  @Implicit() @Spread var g: Graph = graph
 }
 
 private func noSpread(graph: Graph) {

@@ -18,6 +18,20 @@ struct SpreadTests {
     #expect(get(\.launchID, scope) == 70)
   }
 
+  @Test func `outermost spread keeps the field when it shares the value type`() {
+    let other = SpreadOrderNode()
+    other.next = other
+    let parent = SpreadOrderNode()
+    parent.next = other
+    let scope = ImplicitScope()
+    defer { scope.end() }
+
+    @Spread @Implicit var node = parent
+
+    #expect(get(SpreadOrderNode.self, scope) === other)
+    #expect(node === parent)
+  }
+
   @Test func `spread with implicit also puts the value itself`() {
     let scope = ImplicitScope()
     defer { scope.end() }
@@ -102,6 +116,12 @@ struct SpreadFlag: Equatable {
 
 struct SpreadName: Equatable {
   var value: String
+}
+
+@Spreadable
+final class SpreadOrderNode {
+  var next: SpreadOrderNode?
+  @Given var child: SpreadOrderNode { next! }
 }
 
 @Spreadable

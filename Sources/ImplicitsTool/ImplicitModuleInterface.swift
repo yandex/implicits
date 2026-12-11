@@ -39,10 +39,15 @@ public struct ImplicitModuleInterface: Equatable, Sendable {
   public struct Spreadable: Equatable, Sendable {
     public var type: String
     public var keys: [ImplicitKey]
+    /// Duplicate, cycle, or unknown-nested errors of this type. Empty when
+    /// `keys` is the flattened spread. Appended so older readers are not
+    /// required; this format is still unreleased.
+    public var failures: [String]
 
-    public init(type: String, keys: [ImplicitKey]) {
+    public init(type: String, keys: [ImplicitKey], failures: [String] = []) {
       self.type = type
       self.keys = keys
+      self.failures = failures
     }
   }
 
@@ -95,7 +100,11 @@ extension ImplicitModuleInterface.Spreadable: Serializable {
   public init(
     from stream: inout some InputByteStream
   ) throws(SerializationError) {
-    try self.init(type: String(from: &stream), keys: .init(from: &stream))
+    try self.init(
+      type: String(from: &stream),
+      keys: .init(from: &stream),
+      failures: .init(from: &stream)
+    )
   }
 
   public func serialize(
@@ -103,6 +112,7 @@ extension ImplicitModuleInterface.Spreadable: Serializable {
   ) throws(SerializationError) {
     try type.serialize(to: &buffer)
     try keys.serialize(to: &buffer)
+    try failures.serialize(to: &buffer)
   }
 }
 

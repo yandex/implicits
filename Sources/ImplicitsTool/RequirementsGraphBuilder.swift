@@ -651,9 +651,16 @@ extension UnresolvedGraph {
         switch spreadTable.flatten(id) {
         case .unknownType:
           diagnostics.diagnose(.notSpreadable(name), at: sema.syntax)
+        case let .failed(messages):
+          for message in messages {
+            diagnostics.diagnose(.init(value: message), at: sema.syntax)
+          }
         case let .cycle(path):
           diagnostics.diagnose(.cyclicSpread(path), at: sema.syntax)
-        case let .keys(keys, duplicates):
+        case let .keys(keys, duplicates, unknownNested):
+          for nested in unknownNested {
+            diagnostics.diagnose(.notSpreadable(nested), at: sema.syntax)
+          }
           for key in duplicates {
             diagnostics.diagnose(.duplicateSpreadKey(name, key), at: sema.syntax)
           }
@@ -816,7 +823,7 @@ extension DiagnosticMessage {
   fileprivate static let moreThanOneLocalScope: Self =
     "Multiple local implicit scopes"
   fileprivate static func notSpreadable(_ type: String) -> Self {
-    "Type '\(type)' is not '@Spreadable' or has no '@Given' fields"
+    .init(value: SpreadTable.notSpreadableMessage(type))
   }
 
   fileprivate static func ambiguousSpread(_ type: String, _ options: [String]) -> Self {
@@ -825,11 +832,11 @@ extension DiagnosticMessage {
   }
 
   fileprivate static func cyclicSpread(_ path: [String]) -> Self {
-    "Cyclic spread: \(path.joined(separator: " -> "))"
+    .init(value: SpreadTable.cyclicSpreadMessage(path))
   }
 
   fileprivate static func duplicateSpreadKey(_ type: String, _ key: ImplicitKey) -> Self {
-    "Spread of '\(type)' provides '\(key.descriptionForDiagnostics)' more than once"
+    .init(value: SpreadTable.duplicateSpreadKeyMessage(type, key))
   }
 
   fileprivate static func duplicateImplicit(_ key: ImplicitKey) -> Self {

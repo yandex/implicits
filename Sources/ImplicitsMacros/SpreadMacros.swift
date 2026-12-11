@@ -24,7 +24,8 @@ public struct SpreadableMacro: ExtensionMacro {
     var emitted = EmittedSpread()
     try emitted.collect(
       members: declaration.memberBlock.members,
-      genericParameters: genericParameters
+      genericParameters: genericParameters,
+      aliases: typealiases(in: declaration.memberBlock.members)
     )
     if !emitted.hasMarker {
       throw SpreadError.emptySpreadable(type.trimmedDescription)
@@ -73,10 +74,15 @@ public struct GivenMacro: PeerMacro {
 public struct SpreadMemberMacro: PeerMacro {
   public static func expansion(
     of _: AttributeSyntax,
-    providingPeersOf _: some DeclSyntaxProtocol,
+    providingPeersOf declaration: some DeclSyntaxProtocol,
     in context: some MacroExpansionContext
   ) throws -> [DeclSyntax] {
     try requireSpreadableOwner(context, error: .spreadOutsideSpreadable)
+    if let variable = declaration.as(VariableDeclSyntax.self),
+       variable.modifiers.contains(where: { $0.name.tokenKind == .keyword(.lazy) }) {
+      // Same as `@Given`: spreading the field would initialize it here.
+      throw SpreadError.spreadIsLazy
+    }
     return []
   }
 }
@@ -89,8 +95,9 @@ private func requireSpreadableOwner(
     throw SpreadError.markerInExtension
   }
   let attributes = owner.asProtocol(WithAttributesSyntax.self)?.attributes
-  let isSpreadable = attributes?.contains {
-    $0.as(AttributeSyntax.self)?.attributeName.trimmedDescription == SpreadName.spreadable
+  let isSpreadable = attributes?.contains { attribute in
+    guard let attribute = attribute.as(AttributeSyntax.self) else { return false }
+    return isMarker(attribute, SpreadName.spreadable)
   } ?? false
   if !isSpreadable {
     throw error
@@ -101,6 +108,21 @@ private enum SpreadName {
   static let given = "Given"
   static let spread = "Spread"
   static let spreadable = "Spreadable"
+  static let module = "Implicits"
+}
+
+private func isMarker(_ attribute: AttributeSyntax, _ name: String) -> Bool {
+  let text = attribute.attributeName.trimmedDescription
+  return text == name || text == "\(SpreadName.module).\(name)"
+}
+
+private func typealiases(in members: MemberBlockItemListSyntax) -> [String: TypeSyntax] {
+  var aliases: [String: TypeSyntax] = [:]
+  for member in members {
+    guard let alias = member.decl.as(TypeAliasDeclSyntax.self) else { continue }
+    aliases[alias.name.text] = alias.initializer.value
+  }
+  return aliases
 }
 
 private enum SpreadError: Error, CustomStringConvertible {
@@ -111,6 +133,8 @@ private enum SpreadError: Error, CustomStringConvertible {
   case spreadTypeIsGeneric(String)
   case emptySpreadable(String)
   case givenIsLazy
+  case spreadIsLazy
+  case markerIsAvailable(String, String)
   case givenOutsideSpreadable
   case spreadOutsideSpreadable
   case markerInExtension
@@ -129,6 +153,10 @@ private enum SpreadError: Error, CustomStringConvertible {
       "'@Spread' on '\(name)' has a generic parameter type; spread a concrete type"
     case .givenIsLazy:
       "'@Given' cannot be applied to a 'lazy' property: spread would initialize it at the spread site"
+    case .spreadIsLazy:
+      "'@Spread' cannot be applied to a 'lazy' property: spread would initialize it at the spread site"
+    case let .markerIsAvailable(marker, name):
+      "'@\(marker)' on '\(name)' has '@available' that the generated spread method cannot guarantee"
     case .givenOutsideSpreadable:
       "'@Given' works only inside a '@Spreadable' type"
     case .spreadOutsideSpreadable:
@@ -149,20 +177,24 @@ private struct EmittedSpread {
 
   mutating func collect(
     members: MemberBlockItemListSyntax,
-    genericParameters: Set<String>
+    genericParameters: Set<String>,
+    aliases: [String: TypeSyntax]
   ) throws {
     for member in members {
       if let variable = member.decl.as(VariableDeclSyntax.self) {
-        try collect(variable: variable, genericParameters: genericParameters)
+        try collect(
+          variable: variable, genericParameters: genericParameters, aliases: aliases
+        )
       } else if let config = member.decl.as(IfConfigDeclSyntax.self) {
-        try collect(config: config, genericParameters: genericParameters)
+        try collect(config: config, genericParameters: genericParameters, aliases: aliases)
       }
     }
   }
 
   mutating func collect(
     config: IfConfigDeclSyntax,
-    genericParameters: Set<String>
+    genericParameters: Set<String>,
+    aliases: [String: TypeSyntax]
   ) throws {
     for clause in config.clauses {
       if let condition = clause.condition {
@@ -173,13 +205,17 @@ private struct EmittedSpread {
       guard let elements = clause.elements else { continue }
       switch elements {
       case let .decls(decls):
-        try collect(members: decls, genericParameters: genericParameters)
+        try collect(members: decls, genericParameters: genericParameters, aliases: aliases)
       case let .statements(statements):
         for statement in statements {
           if let variable = statement.item.as(VariableDeclSyntax.self) {
-            try collect(variable: variable, genericParameters: genericParameters)
+            try collect(
+              variable: variable, genericParameters: genericParameters, aliases: aliases
+            )
           } else if let nested = statement.item.as(IfConfigDeclSyntax.self) {
-            try collect(config: nested, genericParameters: genericParameters)
+            try collect(
+              config: nested, genericParameters: genericParameters, aliases: aliases
+            )
           }
         }
       default:
@@ -191,8 +227,12 @@ private struct EmittedSpread {
 
   mutating func collect(
     variable: VariableDeclSyntax,
-    genericParameters: Set<String>
+    genericParameters: Set<String>,
+    aliases: [String: TypeSyntax]
   ) throws {
+    let restricted = variable.attributes.contains { attribute in
+      attribute.as(AttributeSyntax.self)?.attributeName.trimmedDescription == "available"
+    }
     for binding in variable.bindings {
       guard let id = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text
       else { continue }
@@ -202,29 +242,29 @@ private struct EmittedSpread {
       var spreads = false
       for attribute in variable.attributes {
         guard let attribute = attribute.as(AttributeSyntax.self) else { continue }
-        switch attribute.attributeName.trimmedDescription {
-        case SpreadName.given:
+        if isMarker(attribute, SpreadName.given) {
           gives = true
           if case let .argumentList(args) = attribute.arguments, let key = args.first {
             writes.append(.give(key: key.expression.trimmedDescription))
           } else {
             // A type key is the written type: the analyzer does not infer it.
             guard let type else { throw SpreadError.givenNeedsType(id) }
-            if type.mentions(genericParameters) {
+            if type.mentions(genericParameters, aliases: aliases) {
               throw SpreadError.givenTypeIsGeneric(id)
             }
             writes.append(.give(key: nil))
           }
-        case SpreadName.spread:
+        } else if isMarker(attribute, SpreadName.spread) {
           spreads = true
           guard let type else { throw SpreadError.spreadNeedsType(id) }
-          if type.mentions(genericParameters) {
+          if type.mentions(genericParameters, aliases: aliases) {
             throw SpreadError.spreadTypeIsGeneric(id)
           }
           writes.append(.spread)
-        default:
-          break
         }
+      }
+      if restricted, gives || spreads {
+        throw SpreadError.markerIsAvailable(gives ? SpreadName.given : SpreadName.spread, id)
       }
       guard !writes.isEmpty else { continue }
       hasMarker = true
@@ -264,12 +304,23 @@ extension DeclGroupSyntax {
 }
 
 extension TypeSyntax {
-  fileprivate func mentions(_ names: Set<String>) -> Bool {
-    tokens(viewMode: .sourceAccurate).contains {
-      if case let .identifier(name) = $0.tokenKind {
-        return names.contains(name)
+  fileprivate func mentions(
+    _ names: Set<String>, aliases: [String: TypeSyntax] = [:]
+  ) -> Bool {
+    mentions(names, aliases: aliases, seen: [])
+  }
+
+  private func mentions(
+    _ names: Set<String>, aliases: [String: TypeSyntax], seen: Set<String>
+  ) -> Bool {
+    for token in tokens(viewMode: .sourceAccurate) {
+      guard case let .identifier(name) = token.tokenKind else { continue }
+      if names.contains(name) { return true }
+      if let aliased = aliases[name], !seen.contains(name),
+         aliased.mentions(names, aliases: aliases, seen: seen.union([name])) {
+        return true
       }
-      return false
     }
+    return false
   }
 }

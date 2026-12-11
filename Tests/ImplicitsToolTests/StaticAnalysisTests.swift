@@ -147,6 +147,14 @@ struct StaticAnalysisTests {
     verify(file: "spread_given_argument.swift")
   }
 
+  @Test func `qualified given and spread are markers`() {
+    verify(file: "spread_qualified.swift")
+  }
+
+  @Test func `user spread wrapper is not the marker`() {
+    verify(file: "spread_user_wrapper.swift")
+  }
+
   @Test func `same spread type name in two modules`() {
     let ownerA = """
     import Implicits
@@ -227,6 +235,122 @@ struct StaticAnalysisTests {
       ))
       #expect(messages.contains("Unresolved requirement: OwnerBString"))
     }
+  }
+
+  @Test func `unknown nested spread names that type`() {
+    let source = """
+    import Implicits
+
+    struct NotSpreadable {}
+    struct Flag {}
+
+    @Spreadable
+    struct Graph {
+      @Given var flag: Flag = Flag()
+      @Spread var inner: NotSpreadable
+    }
+
+    private func entry(g: Graph) {
+      let scope = ImplicitScope()
+      defer { scope.end() }
+      @Spread var graph = g
+      @Implicit() var flag: Flag
+    }
+    """
+    let messages = analyzeSources(
+      source, filename: "nested.swift", modulename: "App"
+    ).map(\.message)
+    #expect(messages.contains(
+      "Type 'NotSpreadable' is not '@Spreadable' or has no '@Given' fields"
+    ))
+    #expect(!messages.contains { $0.contains("Type 'Graph'") })
+    #expect(!messages.contains { $0.contains("Unresolved") })
+  }
+
+  @Test func `empty spreadable is rejected by the analyzer`() {
+    let source = """
+    import Implicits
+    @Spreadable
+    struct Empty {}
+    """
+    let messages = analyzeSources(
+      source, filename: "empty.swift", modulename: "App"
+    ).map(\.message)
+    #expect(messages.contains(
+      "'@Spreadable' type 'Empty' has no '@Given' or '@Spread' fields"
+    ))
+  }
+
+  @Test func `available spread field is rejected by the analyzer`() {
+    let source = """
+    import Implicits
+    @Spreadable
+    struct S {
+      @Given @available(macOS 99, *) var value: Int { 42 }
+    }
+    """
+    let messages = analyzeSources(
+      source, filename: "available.swift", modulename: "App"
+    ).map(\.message)
+    #expect(messages.contains(
+      "'@Given' on 'value' has '@available' that the generated spread method cannot guarantee"
+    ))
+  }
+
+  @Test func `duplicate and cycle survive a module boundary`() {
+    let owner = """
+    import Implicits
+
+    @Spreadable
+    public struct DupAcross {
+      @Given public var a: Int = 0
+      @Given public var b: Int = 1
+    }
+
+    @Spreadable
+    public class CycA {
+      @Spread public var other: CycB
+    }
+
+    @Spreadable
+    public class CycB {
+      @Spread public var back: CycA
+    }
+    """
+    let duplicate = """
+    import Implicits
+    import Owner
+
+    private func entry() {
+      let scope = ImplicitScope()
+      defer { scope.end() }
+      @Spread var g: Owner.DupAcross
+    }
+    """
+    let cycle = """
+    import Implicits
+    import Owner
+
+    private func entry() {
+      let scope = ImplicitScope()
+      defer { scope.end() }
+      @Spread var g: Owner.CycA
+    }
+    """
+    let owners = [(modulename: "Owner", filename: "owner.swift", source: owner)]
+    let duplicateMessages = analyzeSources(
+      duplicate, filename: "dup.swift", modulename: "App", dependencies: owners
+    ).map(\.message)
+    #expect(duplicateMessages.contains(
+      "Spread of 'DupAcross' provides 'Int' more than once"
+    ))
+    #expect(!duplicateMessages.contains { $0.contains("not '@Spreadable'") })
+
+    let cycleMessages = analyzeSources(
+      cycle, filename: "cycle.swift", modulename: "App", dependencies: owners
+    ).map(\.message)
+    #expect(cycleMessages.contains("Cyclic spread: CycA -> CycB -> CycA"))
+    #expect(!cycleMessages.contains { $0.contains("not '@Spreadable'") })
   }
 }
 

@@ -84,6 +84,31 @@ struct SpreadMacrosTests {
     )
   }
 
+  @Test func `spread on a lazy property is an error`() {
+    expandFails(
+      "@Spreadable struct S { @Spread lazy var inner: Inner = Inner() }",
+      "'@Spread' cannot be applied to a 'lazy' property: spread would initialize it at the spread site"
+    )
+  }
+
+  @Test func `available on a spread field is an error`() {
+    expandFails(
+      "@Spreadable struct S { @Given @available(macOS 99, *) var value: Int { 42 } }",
+      "'@Given' on 'value' has '@available' that the generated spread method cannot guarantee"
+    )
+  }
+
+  @Test func `typealias to a generic parameter is still generic`() {
+    expandFails(
+      "@Spreadable struct Box<T> { typealias Item = T; @Given var item: Item }",
+      "'@Given' on 'item' derives its key from a generic parameter; use a named key: '@Given(\\.key)'"
+    )
+    expandFails(
+      "@Spreadable struct Box<T> { typealias A = T; typealias B = A; @Spread var item: B }",
+      "'@Spread' on 'item' has a generic parameter type; spread a concrete type"
+    )
+  }
+
   @Test func `empty spreadable is an error`() {
     expandFails(
       "@Spreadable struct S {}",

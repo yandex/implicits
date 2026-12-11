@@ -46,13 +46,18 @@ struct SpreadTable: Sendable {
   struct Entry: Sendable {
     var keys: [ImplicitKey] = []
     var nested: [TypeID] = []
-    var hasUnknownNested = false
+    /// Written types of `@Spread` fields that name no declaration here.
+    var unknownNested: [String] = []
+    /// Errors of this type, carried to another module. Empty when `keys` is
+    /// the flattened spread.
+    var failures: [String] = []
   }
 
   enum FlattenResult {
     case unknownType
     case cycle([String])
-    case keys([ImplicitKey], duplicates: [ImplicitKey])
+    case failed([String])
+    case keys([ImplicitKey], duplicates: [ImplicitKey], unknownNested: [String])
   }
 
   /// Module whose source this table was built from. Dependency entries keep
@@ -65,7 +70,7 @@ struct SpreadTable: Sendable {
     module: String,
     diagnostics: inout Diagnostics<Syntax>
   ) -> SpreadTable {
-    var found: [(TypeID, SyntaxTree<Syntax>.TypeDecl)] = []
+    var found: [(TypeID, SyntaxTree<Syntax>.TypeDecl, Syntax)] = []
     for file in files {
       for entity in file {
         collect(entity, module: module, path: [], into: &found)
@@ -73,8 +78,11 @@ struct SpreadTable: Sendable {
     }
     let known = Set(found.map(\.0))
     var table = SpreadTable(module: module)
-    for (id, type) in found where type.attributes.contains(where: \.isSpreadable) {
+    for (id, type, _) in found where type.attributes.contains(where: \.isSpreadable) {
       table.fill(id, type, known: known, diagnostics: &diagnostics)
+    }
+    for (id, type, syntax) in found where type.attributes.contains(where: \.isSpreadable) {
+      table.diagnoseStructure(id, name: type.name, at: syntax, diagnostics: &diagnostics)
     }
     return table
   }
@@ -83,20 +91,31 @@ struct SpreadTable: Sendable {
   mutating func merge(_ spreadables: [ImplicitModuleInterface.Spreadable]) {
     for spreadable in spreadables {
       guard let id = TypeID(qualified: spreadable.type), types[id] == nil else { continue }
-      types[id] = Entry(keys: spreadable.keys)
+      types[id] = Entry(keys: spreadable.keys, failures: spreadable.failures)
     }
   }
 
-  /// Flattened keys of `localTypes` for the module interface; types whose
-  /// spread is invalid are left out, the spread site reports them.
+  /// Flattened keys of `localTypes` for the module interface. An invalid
+  /// spread is exported with its diagnostic text, so another module reports
+  /// the duplicate or the cycle instead of an unknown type.
   func exported(
     _ localTypes: some Sequence<TypeID>
   ) -> [ImplicitModuleInterface.Spreadable] {
     localTypes.sorted { $0.qualified < $1.qualified }.compactMap { id in
-      guard case let .keys(keys, duplicates) = flatten(id), duplicates.isEmpty else {
+      switch flatten(id) {
+      case let .keys(keys, duplicates, unknown) where duplicates.isEmpty && unknown.isEmpty:
+        return .init(type: id.qualified, keys: keys)
+      case let .failed(messages):
+        return .init(type: id.qualified, keys: [], failures: messages)
+      case let .cycle(path):
+        return .init(type: id.qualified, keys: [], failures: [Self.cyclicSpreadMessage(path)])
+      case let .keys(_, duplicates, unknown):
+        let failures = duplicates.map { Self.duplicateSpreadKeyMessage(id.pathDescription, $0) }
+          + unknown.map { Self.notSpreadableMessage($0) }
+        return .init(type: id.qualified, keys: [], failures: failures)
+      case .unknownType:
         return nil
       }
-      return .init(type: id.qualified, keys: keys)
     }
   }
 
@@ -127,15 +146,22 @@ struct SpreadTable: Sendable {
   }
 
   func flatten(_ id: TypeID) -> FlattenResult {
+    guard let root = types[id] else { return .unknownType }
+    if !root.failures.isEmpty { return .failed(root.failures) }
     var keys: [ImplicitKey] = []
     var seen = Set<ImplicitKey>()
     var duplicates: [ImplicitKey] = []
+    var unknown: [String] = []
     var stack: [TypeID] = []
-    func visit(_ id: TypeID) -> FlattenResult? {
+    func visit(_ id: TypeID) -> [String]? {
       if let index = stack.firstIndex(of: id) {
-        return .cycle((Array(stack[index...]) + [id]).map(\.pathDescription))
+        return (Array(stack[index...]) + [id]).map(\.pathDescription)
       }
-      guard let entry = types[id], !entry.hasUnknownNested else { return .unknownType }
+      guard let entry = types[id] else {
+        unknown.append(id.pathDescription)
+        return nil
+      }
+      unknown.append(contentsOf: entry.unknownNested)
       stack.append(id)
       defer { stack.removeLast() }
       for key in entry.keys {
@@ -146,16 +172,16 @@ struct SpreadTable: Sendable {
         }
       }
       for nested in entry.nested {
-        if let failure = visit(nested) {
-          return failure
+        if let cycle = visit(nested) {
+          return cycle
         }
       }
       return nil
     }
-    if let failure = visit(id) {
-      return failure
+    if let cycle = visit(id) {
+      return .cycle(cycle)
     }
-    return .keys(keys, duplicates: duplicates)
+    return .keys(keys, duplicates: duplicates, unknownNested: unknown)
   }
 
   private func isModule(_ name: String) -> Bool {
@@ -166,23 +192,24 @@ struct SpreadTable: Sendable {
     _ entity: SyntaxTree<Syntax>.TopLevelEntity,
     module: String,
     path: [String],
-    into found: inout [(TypeID, SyntaxTree<Syntax>.TypeDecl)]
+    into found: inout [(TypeID, SyntaxTree<Syntax>.TypeDecl, Syntax)]
   ) {
     guard case let .declaration(.type(type)) = entity.value else { return }
-    collect(type, module: module, path: path, into: &found)
+    collect(type, syntax: entity.syntax, module: module, path: path, into: &found)
   }
 
   private static func collect<Syntax>(
     _ type: SyntaxTree<Syntax>.TypeDecl,
+    syntax: Syntax,
     module: String,
     path: [String],
-    into found: inout [(TypeID, SyntaxTree<Syntax>.TypeDecl)]
+    into found: inout [(TypeID, SyntaxTree<Syntax>.TypeDecl, Syntax)]
   ) {
     let id = TypeID(module: module, path: path + [type.name])
-    found.append((id, type))
+    found.append((id, type, syntax))
     for member in type.members {
       guard case let .declaration(.type(nested)) = member.value else { continue }
-      collect(nested, module: module, path: id.path, into: &found)
+      collect(nested, syntax: member.syntax, module: module, path: id.path, into: &found)
     }
   }
 
@@ -196,7 +223,21 @@ struct SpreadTable: Sendable {
     var diagnosed = false
     for member in type.members {
       guard case let .declaration(.variable(variable)) = member.value else { continue }
+      let marked = variable.attributes.contains { $0.isGiven || $0.isSpread }
+      let restricted = variable.attributes.contains {
+        $0.simpleIdentifier == ImplicitKeyword.SwiftAttribute.available
+      }
       for binding in variable.bindings {
+        if marked, restricted {
+          let marker = variable.attributes.contains(where: \.isGiven)
+            ? ImplicitKeyword.Annotation.given
+            : ImplicitKeyword.Annotation.spread
+          let message = Self.availableMarkerMessage(marker, binding.identifierText)
+          diagnostics.diagnose(.init(value: message), at: binding.syntax)
+          entry.failures.append(message)
+          diagnosed = true
+          continue
+        }
         if let given = variable.attributes.first(where: \.isGiven) {
           if record(given, binding: binding, into: &entry, diagnostics: &diagnostics) {
             diagnosed = true
@@ -208,19 +249,47 @@ struct SpreadTable: Sendable {
                nested, enclosing: id.path, module: id.module, known: known
              ) {
             entry.nested.append(nestedID)
-          } else if binding.type != nil {
-            entry.hasUnknownNested = true
+          } else if let written = binding.type {
+            entry.unknownNested.append(written.description)
           }
         }
       }
     }
-    // An empty `@Spreadable` is rejected by the macro and stays out of the
-    // table. A type whose only marker is an unsupported `@Given` is recorded
-    // so the spread site does not also call the type unknown.
+    // An empty `@Spreadable` stays out of the table; `diagnoseStructure`
+    // reports it with the same text as the macro. A type whose only marker
+    // is an unsupported `@Given` is recorded so the spread site does not
+    // also call the type unknown.
     let recorded = !entry.keys.isEmpty || !entry.nested.isEmpty
-      || entry.hasUnknownNested || diagnosed
+      || !entry.unknownNested.isEmpty || !entry.failures.isEmpty || diagnosed
     if recorded {
       types[id] = entry
+    }
+  }
+
+  /// Reports an empty graph, a duplicate key, or a cycle on the type itself,
+  /// so the owner module sees it without a spread site.
+  private func diagnoseStructure<Syntax>(
+    _ id: TypeID,
+    name: String,
+    at syntax: Syntax,
+    diagnostics: inout Diagnostics<Syntax>
+  ) {
+    guard types[id] != nil else {
+      diagnostics.diagnose(.init(value: Self.emptySpreadableMessage(name)), at: syntax)
+      return
+    }
+    switch flatten(id) {
+    case let .cycle(path):
+      diagnostics.diagnose(.init(value: Self.cyclicSpreadMessage(path)), at: syntax)
+    case let .keys(_, duplicates, _):
+      for key in duplicates {
+        diagnostics.diagnose(
+          .init(value: Self.duplicateSpreadKeyMessage(id.pathDescription, key)),
+          at: syntax
+        )
+      }
+    case .unknownType, .failed:
+      break
     }
   }
 
@@ -265,6 +334,33 @@ struct SpreadTable: Sendable {
 
   private static var unsupportedGivenArgument: DiagnosticMessage {
     "'@Given' argument must be a key path: '@Given(\\.key)'"
+  }
+
+  static func notSpreadableMessage(_ type: String) -> String {
+    "Type '\(type)' is not '@Spreadable' or has no '@Given' fields"
+  }
+
+  static func cyclicSpreadMessage(_ path: [String]) -> String {
+    "Cyclic spread: \(path.joined(separator: " -> "))"
+  }
+
+  static func duplicateSpreadKeyMessage(_ type: String, _ key: ImplicitKey) -> String {
+    "Spread of '\(type)' provides '\(key.descriptionForDiagnostics)' more than once"
+  }
+
+  static func emptySpreadableMessage(_ type: String) -> String {
+    "'@Spreadable' type '\(type)' has no '@Given' or '@Spread' fields"
+  }
+
+  static func availableMarkerMessage(_ marker: String, _ name: String) -> String {
+    "'@\(marker)' on '\(name)' has '@available' that the generated spread method cannot guarantee"
+  }
+}
+
+extension SyntaxTree.VariableDecl.Binding {
+  fileprivate var identifierText: String {
+    if case let .identifier(name) = self.name { return name }
+    return "_"
   }
 }
 

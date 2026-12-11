@@ -1,5 +1,9 @@
 // Copyright 2023 Yandex LLC. All rights reserved.
 
+private enum MarkerForm {
+  case unqualified, qualified, none
+}
+
 extension SyntaxTree.Attribute {
   var simpleIdentifier: String? {
     name.simpleIdentifier
@@ -10,15 +14,38 @@ extension SyntaxTree.Attribute {
   }
 
   var isSpreadable: Bool {
-    simpleIdentifier == ImplicitKeyword.Annotation.spreadable
+    markerForm(ImplicitKeyword.Annotation.spreadable) != .none
   }
 
   var isGiven: Bool {
-    simpleIdentifier == ImplicitKeyword.Annotation.given
+    markerForm(ImplicitKeyword.Annotation.given) != .none
   }
 
   var isSpread: Bool {
-    simpleIdentifier == ImplicitKeyword.Annotation.spread
+    markerForm(ImplicitKeyword.Annotation.spread) != .none
+  }
+
+  /// Unqualified `@Spread` is the user's property wrapper when the module
+  /// declares one. `@Implicits.Spread` is always the marker.
+  func isSpreadMarker(shadowedByWrapper: Bool) -> Bool {
+    switch markerForm(ImplicitKeyword.Annotation.spread) {
+    case .qualified: true
+    case .unqualified: !shadowedByWrapper
+    case .none: false
+    }
+  }
+
+  private func markerForm(_ marker: String) -> MarkerForm {
+    switch name {
+    case .identifier(marker):
+      .unqualified
+    case let .member(parts):
+      parts.compactMap(\.simpleIdentifier) == [ImplicitKeyword.importModuleName, marker]
+        ? .qualified
+        : .none
+    default:
+      .none
+    }
   }
 
   var isImplicitSpi: Bool {

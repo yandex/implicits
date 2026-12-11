@@ -49,7 +49,8 @@ enum SemaTreeBuilder<
   ) -> [[TopLevel]] {
     var context = ModuleContext(
       moduleName: modulename, dependencies: dependencies,
-      enableExporting: enableExporting
+      enableExporting: enableExporting,
+      spreadNameIsWrapper: moduleDeclaresSpreadWrapper(module)
     )
     let scouting = module.reduce(into: Scout.Result()) {
       $0 += Scout.lookaheadFile(
@@ -68,6 +69,35 @@ enum SemaTreeBuilder<
     diagnostics += context.diagnostics
 
     return semas
+  }
+
+  /// A property wrapper named `Spread` in this module shadows the marker on
+  /// an unqualified `@Spread`. `@Implicits.Spread` still names the marker.
+  private static func moduleDeclaresSpreadWrapper(_ module: [File]) -> Bool {
+    module.contains { file in
+      file.content.contains(where: declaresSpreadWrapper)
+    }
+  }
+
+  private static func declaresSpreadWrapper(_ entity: TopLevelEntity) -> Bool {
+    guard case let .declaration(.type(type)) = entity.value else { return false }
+    return typeDeclaresSpreadWrapper(type)
+  }
+
+  private static func typeDeclaresSpreadWrapper(_ type: SXT.TypeDecl) -> Bool {
+    if type.name == ImplicitKeyword.Annotation.spread,
+       type.attributes.contains(where: {
+         $0.simpleIdentifier == ImplicitKeyword.SwiftAttribute.propertyWrapper
+       }) {
+      return true
+    }
+    for member in type.members {
+      if case let .declaration(.type(nested)) = member.value,
+         typeDeclaresSpreadWrapper(nested) {
+        return true
+      }
+    }
+    return false
   }
 
   static func build(
@@ -677,7 +707,18 @@ enum SemaTreeBuilder<
         context: &context
       )
     }
-    if attributes.contains(where: \.isSpread) {
+    let spreadNameIsWrapper = context.spreadNameIsWrapper
+    func isSpreadMarker(_ attribute: SXT.Attribute) -> Bool {
+      attribute.isSpreadMarker(shadowedByWrapper: spreadNameIsWrapper)
+    }
+    if attributes.contains(where: isSpreadMarker) {
+      if let implicitIndex = attributes.firstIndex(where: \.isImplicit),
+         let spreadIndex = attributes.firstIndex(where: isSpreadMarker),
+         implicitIndex < spreadIndex {
+        // The outer wrapper runs last. `@Spread` has to be outer so the
+        // fields overwrite the value, which is the order in `Spread.swift`.
+        context.diagnose(.spreadMustBeOutermost, at: syntax)
+      }
       // Same inference as `@Implicit`: written type, `T(...)`, a typed local,
       // parameter or `self.member`; anything else asks for an explicit type.
       // Generic arguments are not part of the spread declaration.
@@ -702,7 +743,7 @@ enum SemaTreeBuilder<
     }
     let implicit = analyzeBindingForImplicit(
       binding,
-      attributes: attributes.filter { !$0.isSpread },
+      attributes: attributes.filter { !isSpreadMarker($0) },
       context: &context
     )
     if let implicit {
@@ -1726,6 +1767,9 @@ extension DiagnosticMessage {
 
   fileprivate static let wrapedImplicitValue: Self =
     "'@Implicit' property wrapper must be outermost"
+
+  fileprivate static let spreadMustBeOutermost: Self =
+    "'@Spread' must be outermost when combined with '@Implicit'"
 
   fileprivate static let storedPropertyInSetMode: Self =
     "Stored Implicit property cannot have initial value"
