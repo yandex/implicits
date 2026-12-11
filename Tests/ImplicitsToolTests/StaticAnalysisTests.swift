@@ -1,5 +1,6 @@
 // Copyright 2023 Yandex LLC. All rights reserved.
 
+@testable import ImplicitsTool
 import Testing
 
 struct StaticAnalysisTests {
@@ -137,6 +138,107 @@ struct StaticAnalysisTests {
       dependencies: [(modulename: "SpreadOwner", files: ["spread_owner_module.swift"])]
     )
   }
+
+  @Test func `spread type identity`() {
+    verify(file: "spread_identity.swift")
+  }
+
+  @Test func `unsupported given argument`() {
+    verify(file: "spread_given_argument.swift")
+  }
+
+  @Test func `same spread type name in two modules`() {
+    let ownerA = """
+    import Implicits
+
+    public struct OwnerAInt {}
+
+    @Spreadable
+    public struct Graph {
+      @Given public var value: OwnerAInt = OwnerAInt()
+    }
+    """
+    let ownerB = """
+    import Implicits
+
+    public struct OwnerBString {}
+
+    @Spreadable
+    public struct Graph {
+      @Given public var value: OwnerBString = OwnerBString()
+    }
+    """
+    let specific = """
+    import Implicits
+    import OwnerA
+    import struct OwnerB.Graph
+
+    private func useSpecific(g: Graph) {
+      let scope = ImplicitScope()
+      defer { scope.end() }
+      @Spread var graph = g
+      @Implicit() var value: OwnerBString
+    }
+    """
+    let qualified = """
+    import Implicits
+    import OwnerA
+    import OwnerB
+
+    private func useQualified(g: OwnerB.Graph) {
+      let scope = ImplicitScope()
+      defer { scope.end() }
+      @Spread var graph: OwnerB.Graph = g
+      @Implicit() var value: OwnerBString
+    }
+    """
+    let ambiguous = """
+    import Implicits
+    import OwnerA
+    import OwnerB
+
+    private func useAmbiguous(g: Graph) {
+      let scope = ImplicitScope()
+      defer { scope.end() }
+      @Spread var graph = g
+      @Implicit() var value: OwnerBString
+    }
+    """
+
+    let moduleA = (modulename: "OwnerA", filename: "owner_a.swift", source: ownerA)
+    let moduleB = (modulename: "OwnerB", filename: "owner_b.swift", source: ownerB)
+    for owners in [[moduleA, moduleB], [moduleB, moduleA]] {
+      expectNoDiagnostics(
+        analyzeSources(
+          specific, filename: "specific.swift", modulename: "App", dependencies: owners
+        )
+      )
+      expectNoDiagnostics(
+        analyzeSources(
+          qualified, filename: "qualified.swift", modulename: "App", dependencies: owners
+        )
+      )
+      let diagnostics = analyzeSources(
+        ambiguous, filename: "ambiguous.swift", modulename: "App", dependencies: owners
+      )
+      let messages = Set(diagnostics.map(\.message))
+      #expect(messages.contains(
+        "Type 'Graph' is ambiguous; qualify it as 'OwnerA.Graph' or 'OwnerB.Graph'"
+      ))
+      #expect(messages.contains("Unresolved requirement: OwnerBString"))
+    }
+  }
+}
+
+private func expectNoDiagnostics(
+  _ diagnostics: [Diagnostic],
+  sourceLocation: Testing.SourceLocation = #_sourceLocation
+) {
+  #expect(
+    diagnostics.isEmpty,
+    "got:\n\(diagnostics.map { $0.swiftcLikeRender() }.joined(separator: "\n"))",
+    sourceLocation: sourceLocation
+  )
 }
 
 private let anotherModule = (modulename: "AnotherModule", files: ["another_module.swift"])

@@ -1,7 +1,11 @@
 // Copyright 2024 Yandex LLC. All rights reserved.
 
 func buildRequirementsGraph<Syntax, File>(
-  sema: [(File, [SemaTree<Syntax>.TopLevel])],
+  sema: [(
+    file: File,
+    sema: [SemaTree<Syntax>.TopLevel],
+    spreadImports: [SpreadTable.Import]
+  )],
   diagnostics: inout Diagnostics<Syntax>,
   dependencies: [(symbol: SymbolInfo<Syntax>, reqs: [ImplicitKey]?)],
   spreadTable: SpreadTable = SpreadTable()
@@ -18,7 +22,8 @@ func buildRequirementsGraph<Syntax, File>(
     )
   }
   for topLevel in sema {
-    unresolved.traverse(file: topLevel.0, sema: topLevel.1)
+    unresolved.spreadImports = topLevel.spreadImports
+    unresolved.traverse(file: topLevel.file, sema: topLevel.sema)
   }
   unresolved.resolve()
   diagnostics += unresolved.diagnostics
@@ -44,6 +49,7 @@ private struct UnresolvedGraph<Syntax, File> {
   var namedImplicitsWrappers = [ReqGraph.WrapperInfo<Idx>]()
   var seenWrapperNames = [String: Syntax?]() // nil = already reported duplicate
   var spreadTable = SpreadTable()
+  var spreadImports: [SpreadTable.Import] = []
   var diagnostics = Diagnostics()
   var publicInterface = [(Idx, SymbolInfo<Syntax>)]()
   var testableInterface = [(Idx, SymbolInfo<Syntax>)]()
@@ -632,23 +638,33 @@ extension UnresolvedGraph {
         )
         state.implicitSet(implicit.key, into: &diagnostics, at: sema.syntax)
       }
-    case let .spread(type: type):
-      switch spreadTable.flatten(type) {
-      case .unknownType:
-        diagnostics.diagnose(.notSpreadable(type), at: sema.syntax)
-      case let .cycle(path):
-        diagnostics.diagnose(.cyclicSpread(path), at: sema.syntax)
-      case let .keys(keys, duplicates):
-        for key in duplicates {
-          diagnostics.diagnose(.duplicateSpreadKey(type, key), at: sema.syntax)
-        }
-        state.parent = addNode(
-          syntax: sema.syntax,
-          provides: Set(keys),
-          parent: state.parent
+    case let .spread(name: name, components: components):
+      switch spreadTable.resolve(components, imports: spreadImports) {
+      case .unknown:
+        diagnostics.diagnose(.notSpreadable(name), at: sema.syntax)
+      case let .ambiguous(candidates):
+        diagnostics.diagnose(
+          .ambiguousSpread(name, candidates.map(\.qualified)),
+          at: sema.syntax
         )
-        for k in keys {
-          state.implicitSet(k, fromSpread: true, into: &diagnostics, at: sema.syntax)
+      case let .found(id):
+        switch spreadTable.flatten(id) {
+        case .unknownType:
+          diagnostics.diagnose(.notSpreadable(name), at: sema.syntax)
+        case let .cycle(path):
+          diagnostics.diagnose(.cyclicSpread(path), at: sema.syntax)
+        case let .keys(keys, duplicates):
+          for key in duplicates {
+            diagnostics.diagnose(.duplicateSpreadKey(name, key), at: sema.syntax)
+          }
+          state.parent = addNode(
+            syntax: sema.syntax,
+            provides: Set(keys),
+            parent: state.parent
+          )
+          for k in keys {
+            state.implicitSet(k, fromSpread: true, into: &diagnostics, at: sema.syntax)
+          }
         }
       }
     case let .implicitMap(from: from, to: to):
@@ -801,6 +817,11 @@ extension DiagnosticMessage {
     "Multiple local implicit scopes"
   fileprivate static func notSpreadable(_ type: String) -> Self {
     "Type '\(type)' is not '@Spreadable' or has no '@Given' fields"
+  }
+
+  fileprivate static func ambiguousSpread(_ type: String, _ options: [String]) -> Self {
+    let list = options.sorted().map { "'\($0)'" }.joined(separator: " or ")
+    return "Type '\(type)' is ambiguous; qualify it as \(list)"
   }
 
   fileprivate static func cyclicSpread(_ path: [String]) -> Self {

@@ -77,6 +77,84 @@ struct SpreadMacrosTests {
     )
   }
 
+  @Test func `spread member needs an explicit type`() {
+    expandFails(
+      "@Spreadable struct S { @Spread var inner = Inner() }",
+      "'@Spread' on 'inner' requires an explicit type: '@Spread var inner: T'"
+    )
+  }
+
+  @Test func `empty spreadable is an error`() {
+    expandFails(
+      "@Spreadable struct S {}",
+      "'@Spreadable' type 'S' has no '@Given' or '@Spread' fields"
+    )
+  }
+
+  @Test func `conditional fields keep their conditions`() {
+    expand(
+      """
+      @Spreadable
+      struct G {
+        #if os(iOS)
+        @Given var a: Int
+        #elseif os(macOS)
+        @Given var b: Int
+        #else
+        @Given var c: Int
+        #endif
+      }
+      """,
+      """
+      struct G {
+        #if os(iOS)
+        var a: Int
+        #elseif os(macOS)
+        var b: Int
+        #else
+        var c: Int
+        #endif
+      }
+
+      extension G: _ImplicitSpreadable {
+        func _implicitSpread(_ writer: _ImplicitSpreadWriter) {
+          #if os(iOS)
+          writer.give(self.a)
+          #elseif os(macOS)
+          writer.give(self.b)
+          #else
+          writer.give(self.c)
+          #endif
+        }
+      }
+      """
+    )
+  }
+
+  @Test func `given and spread on one field read it once`() {
+    expand(
+      """
+      @Spreadable
+      struct Parent {
+        @Given @Spread var child: Child { Child() }
+      }
+      """,
+      """
+      struct Parent {
+        var child: Child { Child() }
+      }
+
+      extension Parent: _ImplicitSpreadable {
+        func _implicitSpread(_ writer: _ImplicitSpreadWriter) {
+          let _implicit_child = self.child
+          writer.give(_implicit_child)
+          writer.spread(_implicit_child)
+        }
+      }
+      """
+    )
+  }
+
   @Test func `protocols and actors are not spreadable`() {
     let message =
       "'@Spreadable' applies to a struct, class or enum; protocols and actors are not supported"

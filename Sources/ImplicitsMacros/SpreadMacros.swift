@@ -21,39 +21,15 @@ public struct SpreadableMacro: ExtensionMacro {
     let genericParameters = Set(
       declaration.genericParameterClause?.parameters.map(\.name.text) ?? []
     )
-    var lines: [String] = []
-    for member in declaration.memberBlock.members {
-      guard let variable = member.decl.as(VariableDeclSyntax.self) else { continue }
-      for attribute in variable.attributes {
-        guard let attribute = attribute.as(AttributeSyntax.self) else { continue }
-        let name = attribute.attributeName.trimmedDescription
-        for binding in variable.bindings {
-          guard let id = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text
-          else { continue }
-          let type = binding.typeAnnotation?.type
-          switch name {
-          case SpreadName.given:
-            if case let .argumentList(args) = attribute.arguments, let key = args.first {
-              lines.append("writer.give(self.\(id), \(key.expression.trimmedDescription))")
-              continue
-            }
-            // A type key is the written type: the analyzer does not infer it.
-            guard let type else { throw SpreadError.givenNeedsType(id) }
-            if type.mentions(genericParameters) {
-              throw SpreadError.givenTypeIsGeneric(id)
-            }
-            lines.append("writer.give(self.\(id))")
-          case SpreadName.spread:
-            if let type, type.mentions(genericParameters) {
-              throw SpreadError.spreadTypeIsGeneric(id)
-            }
-            lines.append("writer.spread(self.\(id))")
-          default:
-            break
-          }
-        }
-      }
+    var emitted = EmittedSpread()
+    try emitted.collect(
+      members: declaration.memberBlock.members,
+      genericParameters: genericParameters
+    )
+    if !emitted.hasMarker {
+      throw SpreadError.emptySpreadable(type.trimmedDescription)
     }
+    let lines = emitted.lines
     let isPublic = declaration.modifiers.contains {
       $0.name.tokenKind == .keyword(.public) || $0.name.tokenKind == .keyword(.open)
     }
@@ -131,7 +107,9 @@ private enum SpreadError: Error, CustomStringConvertible {
   case unsupportedDeclaration
   case givenNeedsType(String)
   case givenTypeIsGeneric(String)
+  case spreadNeedsType(String)
   case spreadTypeIsGeneric(String)
+  case emptySpreadable(String)
   case givenIsLazy
   case givenOutsideSpreadable
   case spreadOutsideSpreadable
@@ -145,6 +123,8 @@ private enum SpreadError: Error, CustomStringConvertible {
       "'@Given' without a key requires an explicit type: '@Given var \(name): T'"
     case let .givenTypeIsGeneric(name):
       "'@Given' on '\(name)' derives its key from a generic parameter; use a named key: '@Given(\\.key)'"
+    case let .spreadNeedsType(name):
+      "'@Spread' on '\(name)' requires an explicit type: '@Spread var \(name): T'"
     case let .spreadTypeIsGeneric(name):
       "'@Spread' on '\(name)' has a generic parameter type; spread a concrete type"
     case .givenIsLazy:
@@ -155,8 +135,124 @@ private enum SpreadError: Error, CustomStringConvertible {
       "'@Spread' on a property works only inside a '@Spreadable' type; to spread a value into the scope, use '@Spread' on a local variable"
     case .markerInExtension:
       "'@Given' and '@Spread' are not supported in extensions; declare the field in the '@Spreadable' type"
+    case let .emptySpreadable(name):
+      "'@Spreadable' type '\(name)' has no '@Given' or '@Spread' fields"
     }
   }
+}
+
+/// Writes collected while walking a `@Spreadable` body, including fields
+/// nested in `#if` / `#elseif` / `#else`.
+private struct EmittedSpread {
+  var lines: [String] = []
+  var hasMarker = false
+
+  mutating func collect(
+    members: MemberBlockItemListSyntax,
+    genericParameters: Set<String>
+  ) throws {
+    for member in members {
+      if let variable = member.decl.as(VariableDeclSyntax.self) {
+        try collect(variable: variable, genericParameters: genericParameters)
+      } else if let config = member.decl.as(IfConfigDeclSyntax.self) {
+        try collect(config: config, genericParameters: genericParameters)
+      }
+    }
+  }
+
+  mutating func collect(
+    config: IfConfigDeclSyntax,
+    genericParameters: Set<String>
+  ) throws {
+    for clause in config.clauses {
+      if let condition = clause.condition {
+        lines.append("\(clause.poundKeyword.trimmedDescription) \(condition.trimmedDescription)")
+      } else {
+        lines.append(clause.poundKeyword.trimmedDescription)
+      }
+      guard let elements = clause.elements else { continue }
+      switch elements {
+      case let .decls(decls):
+        try collect(members: decls, genericParameters: genericParameters)
+      case let .statements(statements):
+        for statement in statements {
+          if let variable = statement.item.as(VariableDeclSyntax.self) {
+            try collect(variable: variable, genericParameters: genericParameters)
+          } else if let nested = statement.item.as(IfConfigDeclSyntax.self) {
+            try collect(config: nested, genericParameters: genericParameters)
+          }
+        }
+      default:
+        break
+      }
+    }
+    lines.append("#endif")
+  }
+
+  mutating func collect(
+    variable: VariableDeclSyntax,
+    genericParameters: Set<String>
+  ) throws {
+    for binding in variable.bindings {
+      guard let id = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text
+      else { continue }
+      let type = binding.typeAnnotation?.type
+      var writes: [SpreadWrite] = []
+      var gives = false
+      var spreads = false
+      for attribute in variable.attributes {
+        guard let attribute = attribute.as(AttributeSyntax.self) else { continue }
+        switch attribute.attributeName.trimmedDescription {
+        case SpreadName.given:
+          gives = true
+          if case let .argumentList(args) = attribute.arguments, let key = args.first {
+            writes.append(.give(key: key.expression.trimmedDescription))
+          } else {
+            // A type key is the written type: the analyzer does not infer it.
+            guard let type else { throw SpreadError.givenNeedsType(id) }
+            if type.mentions(genericParameters) {
+              throw SpreadError.givenTypeIsGeneric(id)
+            }
+            writes.append(.give(key: nil))
+          }
+        case SpreadName.spread:
+          spreads = true
+          guard let type else { throw SpreadError.spreadNeedsType(id) }
+          if type.mentions(genericParameters) {
+            throw SpreadError.spreadTypeIsGeneric(id)
+          }
+          writes.append(.spread)
+        default:
+          break
+        }
+      }
+      guard !writes.isEmpty else { continue }
+      hasMarker = true
+      // A getter with both markers must be read once.
+      let source: String
+      if gives, spreads {
+        lines.append("let _implicit_\(id) = self.\(id)")
+        source = "_implicit_\(id)"
+      } else {
+        source = "self.\(id)"
+      }
+      for write in writes {
+        switch write {
+        case let .give(key?):
+          lines.append("writer.give(\(source), \(key))")
+        case .give(nil):
+          lines.append("writer.give(\(source))")
+        case .spread:
+          lines.append("writer.spread(\(source))")
+        }
+      }
+    }
+  }
+}
+
+private enum SpreadWrite {
+  case give(key: String?)
+  case spread
 }
 
 extension DeclGroupSyntax {

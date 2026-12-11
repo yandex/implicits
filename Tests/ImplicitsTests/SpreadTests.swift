@@ -60,6 +60,32 @@ struct SpreadTests {
     let _: SpreadInner = owner.inner
   }
 
+  @Test func `active conditional branches are spread`() {
+    let scope = ImplicitScope()
+    defer { scope.end() }
+    @Spread var graph = SpreadConditional()
+    #expect(get(Int.self, scope) == 7)
+  }
+
+  @Test func `elseif and else branches are spread`() {
+    let scope = ImplicitScope()
+    defer { scope.end() }
+    @Spread var elseIf = SpreadElseIf()
+    @Spread var otherwise = SpreadElse()
+    #expect(get(SpreadElseIfValue.self, scope) == SpreadElseIfValue(n: 2))
+    #expect(get(SpreadElseValue.self, scope) == SpreadElseValue(n: 3))
+  }
+
+  @Test func `given and spread on one getter read the value once`() {
+    let scope = ImplicitScope()
+    defer { scope.end() }
+    let parent = SpreadCountedParent()
+    @Spread var owner = parent
+    #expect(get(SpreadCountedChild.self, scope).n == 1)
+    #expect(get(Int.self, scope) == 1)
+    #expect(parent.reads == 1)
+  }
+
   @Test func `main actor graph spreads through an isolated conformance`() {
     let scope = ImplicitScope()
     defer { scope.end() }
@@ -104,4 +130,57 @@ final class SpreadOwner {
 @MainActor
 final class SpreadMainActorGraph {
   @Given var flag: SpreadFlag = .init(on: false)
+}
+
+@Spreadable
+struct SpreadConditional {
+  #if true
+  @Given let value: Int = 7
+  #else
+  @Given let value: String = "no"
+  #endif
+}
+
+struct SpreadElseIfValue: Equatable {
+  var n: Int
+}
+
+struct SpreadElseValue: Equatable {
+  var n: Int
+}
+
+@Spreadable
+struct SpreadElseIf {
+  #if false
+  @Given var value: SpreadElseIfValue = .init(n: 1)
+  #elseif true
+  @Given var value: SpreadElseIfValue = .init(n: 2)
+  #else
+  @Given var value: SpreadElseIfValue = .init(n: 3)
+  #endif
+}
+
+@Spreadable
+struct SpreadElse {
+  #if false
+  @Given var value: SpreadElseValue = .init(n: 1)
+  #elseif false
+  @Given var value: SpreadElseValue = .init(n: 2)
+  #else
+  @Given var value: SpreadElseValue = .init(n: 3)
+  #endif
+}
+
+@Spreadable
+struct SpreadCountedChild {
+  @Given var n: Int
+}
+
+@Spreadable
+final class SpreadCountedParent {
+  var reads = 0
+  @Given @Spread var child: SpreadCountedChild {
+    reads += 1
+    return SpreadCountedChild(n: reads)
+  }
 }
