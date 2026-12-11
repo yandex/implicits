@@ -155,6 +155,10 @@ struct StaticAnalysisTests {
     verify(file: "spread_user_wrapper.swift")
   }
 
+  @Test func `marker order`() {
+    verify(file: "spread_order.swift")
+  }
+
   @Test func `same spread type name in two modules`() {
     let ownerA = """
     import Implicits
@@ -279,6 +283,52 @@ struct StaticAnalysisTests {
     #expect(messages.contains(
       "'@Spreadable' type 'Empty' has no '@Given' or '@Spread' fields"
     ))
+  }
+
+  @Test func `spreadable rejects a property wrapper above it`() {
+    let source = """
+    import Implicits
+
+    @propertyWrapper
+    struct Above<Value> {
+      var wrappedValue: Value
+    }
+
+    @Above
+    @Spreadable
+    struct Graph {
+      @Given var value: Int = 1
+    }
+
+    @MainActor
+    @Spreadable
+    struct ActorGraph {
+      @Given var value: Int = 1
+    }
+    """
+    let messages = analyzeSources(
+      source, filename: "order.swift", modulename: "App"
+    ).map(\.message)
+    #expect(messages.contains("'@Spreadable' must be outermost"))
+    #expect(messages.filter { $0.contains("outermost") }.count == 1)
+  }
+
+  @Test func `available above given is not an outermost wrapper`() {
+    let source = """
+    import Implicits
+    @Spreadable
+    struct S {
+      @available(macOS 99, *)
+      @Given var value: Int { 42 }
+    }
+    """
+    let messages = analyzeSources(
+      source, filename: "available_order.swift", modulename: "App"
+    ).map(\.message)
+    #expect(messages.contains(
+      "'@Given' on 'value' has '@available' that the generated spread method cannot guarantee"
+    ))
+    #expect(!messages.contains { $0.contains("outermost") })
   }
 
   @Test func `available spread field is rejected by the analyzer`() {

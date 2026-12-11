@@ -10,17 +10,20 @@ extension SemaTreeBuilder {
     var failedInitializers = FailedInitializers()
     var dependencies: Dependencies
     var spreadNameIsWrapper: Bool
+    var propertyWrapperNames: Set<String>
 
     init(
       moduleName: String,
       dependencies: Dependencies,
       enableExporting: Bool,
-      spreadNameIsWrapper: Bool
+      spreadNameIsWrapper: Bool,
+      propertyWrapperNames: Set<String>
     ) {
       self.modulename = moduleName
       self.dependencies = dependencies
       self.enableExporting = enableExporting
       self.spreadNameIsWrapper = spreadNameIsWrapper
+      self.propertyWrapperNames = propertyWrapperNames
     }
 
     subscript(
@@ -49,7 +52,8 @@ extension SemaTreeBuilder {
           failedInitializers: .init(scouting.failedInitializers) { $0 + $1 },
           dependencies: dependencies,
           extensions: extensions,
-          spreadNameIsWrapper: spreadNameIsWrapper
+          spreadNameIsWrapper: spreadNameIsWrapper,
+          propertyWrapperNames: propertyWrapperNames
         )
       }
       set {
@@ -68,6 +72,7 @@ extension SemaTreeBuilder {
     var dependencies: Dependencies
     var extensions: [SymbolNamespace: [SXT.Extension]]
     var spreadNameIsWrapper: Bool
+    var propertyWrapperNames: Set<String>
 
     subscript(
       topLevel topLevel: SyntaxTree<Syntax>.TopLevelEntity
@@ -87,7 +92,8 @@ extension SemaTreeBuilder {
           hasImplicitScope: false, dependencies: dependencies,
           enclosingType: enclosingType,
           extensions: extensions,
-          spreadNameIsWrapper: spreadNameIsWrapper
+          spreadNameIsWrapper: spreadNameIsWrapper,
+          propertyWrapperNames: propertyWrapperNames
         )
       }
       set {
@@ -140,6 +146,7 @@ extension SemaTreeBuilder {
     var enclosingType: SXT.TypeDecl?
     var extensions: [SymbolNamespace: [SXT.Extension]]
     var spreadNameIsWrapper: Bool
+    var propertyWrapperNames: Set<String>
 
     init(
       modulename: String, enableExporting: Bool, file: String,
@@ -150,7 +157,8 @@ extension SemaTreeBuilder {
       dependencies: Dependencies,
       enclosingType: SXT.TypeDecl?,
       extensions: [SymbolNamespace: [SXT.Extension]],
-      spreadNameIsWrapper: Bool
+      spreadNameIsWrapper: Bool,
+      propertyWrapperNames: Set<String>
     ) {
       self.moduleName = modulename
       self.file = file
@@ -162,6 +170,7 @@ extension SemaTreeBuilder {
       self.enclosingType = enclosingType
       self.extensions = extensions
       self.spreadNameIsWrapper = spreadNameIsWrapper
+      self.propertyWrapperNames = propertyWrapperNames
     }
 
     subscript(type type: SXT.TypeDecl, syntax: Syntax) -> Self {

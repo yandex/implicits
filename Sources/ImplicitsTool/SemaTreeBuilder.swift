@@ -50,7 +50,8 @@ enum SemaTreeBuilder<
     var context = ModuleContext(
       moduleName: modulename, dependencies: dependencies,
       enableExporting: enableExporting,
-      spreadNameIsWrapper: moduleDeclaresSpreadWrapper(module)
+      spreadNameIsWrapper: moduleDeclaresSpreadWrapper(module),
+      propertyWrapperNames: SpreadTable.propertyWrapperNames(in: module.map(\.content))
     )
     let scouting = module.reduce(into: Scout.Result()) {
       $0 += Scout.lookaheadFile(
@@ -711,14 +712,20 @@ enum SemaTreeBuilder<
     func isSpreadMarker(_ attribute: SXT.Attribute) -> Bool {
       attribute.isSpreadMarker(shadowedByWrapper: spreadNameIsWrapper)
     }
+    let wrappers = context.propertyWrapperNames
+    func precededByForeignWrapper(_ isMarker: (SXT.Attribute) -> Bool) -> Bool {
+      guard let index = attributes.firstIndex(where: isMarker) else { return false }
+      return attributes[..<index].contains { $0.isForeignPropertyWrapper(wrappers) }
+    }
+    if precededByForeignWrapper(isSpreadMarker) {
+      // The outer wrapper runs last. `@Spread` stays above `@Implicit` so the
+      // fields overwrite the value; any other property wrapper above it does not.
+      context.diagnose(.spreadMustBeOutermost, at: syntax)
+    }
+    if precededByForeignWrapper({ $0.isGiven }) {
+      context.diagnose(.givenMustBeOutermost, at: syntax)
+    }
     if attributes.contains(where: isSpreadMarker) {
-      if let implicitIndex = attributes.firstIndex(where: \.isImplicit),
-         let spreadIndex = attributes.firstIndex(where: isSpreadMarker),
-         implicitIndex < spreadIndex {
-        // The outer wrapper runs last. `@Spread` has to be outer so the
-        // fields overwrite the value, which is the order in `Spread.swift`.
-        context.diagnose(.spreadMustBeOutermost, at: syntax)
-      }
       // Same inference as `@Implicit`: written type, `T(...)`, a typed local,
       // parameter or `self.member`; anything else asks for an explicit type.
       // Generic arguments are not part of the spread declaration.
@@ -1769,7 +1776,10 @@ extension DiagnosticMessage {
     "'@Implicit' property wrapper must be outermost"
 
   fileprivate static let spreadMustBeOutermost: Self =
-    "'@Spread' must be outermost when combined with '@Implicit'"
+    .init(value: SpreadTable.mustBeOutermostMessage(ImplicitKeyword.Annotation.spread))
+
+  fileprivate static let givenMustBeOutermost: Self =
+    .init(value: SpreadTable.mustBeOutermostMessage(ImplicitKeyword.Annotation.given))
 
   fileprivate static let storedPropertyInSetMode: Self =
     "Stored Implicit property cannot have initial value"

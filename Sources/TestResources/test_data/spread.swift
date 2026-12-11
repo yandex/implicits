@@ -67,7 +67,7 @@ private func spreadAndImplicit(graph: Graph) {
 private func spreadInsideImplicit(graph: Graph) {
   let scope = ImplicitScope()
   defer { scope.end() }
-  // expected-error@+1 {{'@Spread' must be outermost when combined with '@Implicit'}}
+  // expected-error@+1 {{'@Spread' must be outermost}}
   @Implicit() @Spread var g: Graph = graph
 }
 

@@ -124,7 +124,9 @@ final class PolicyGraph {
 @Spread @Implicit var graph = Graph()     // also writes the graph itself
 ```
 Fields are read once at the spread line. Markers go in the type body, not extensions; no `lazy` givens. Spread and an
-explicit `@Implicit` of the same key: the later wins.
+explicit `@Implicit` of the same key: the later wins. `@Given`, `@Spreadable` and `@Spread` must be outermost: a property
+wrapper may not precede them. `@Spread` may precede `@Implicit`; `@Implicit` may not precede `@Spread`. `@MainActor` is
+not a property wrapper. Any other attribute above `@Implicit` is still rejected.
 
 ## `withScope` Alternative
 

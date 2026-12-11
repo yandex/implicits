@@ -77,14 +77,40 @@ struct SpreadTable: Sendable {
       }
     }
     let known = Set(found.map(\.0))
+    let wrappers = propertyWrapperNames(in: files)
     var table = SpreadTable(module: module)
     for (id, type, _) in found where type.attributes.contains(where: \.isSpreadable) {
-      table.fill(id, type, known: known, diagnostics: &diagnostics)
+      table.fill(
+        id, type, known: known, wrappers: wrappers, diagnostics: &diagnostics
+      )
     }
     for (id, type, syntax) in found where type.attributes.contains(where: \.isSpreadable) {
+      if precededByForeignWrapper(
+        type.attributes, marker: \.isSpreadable, wrappers: wrappers
+      ) {
+        diagnostics.diagnose(
+          .init(value: Self.mustBeOutermostMessage(ImplicitKeyword.Annotation.spreadable)),
+          at: syntax
+        )
+      }
       table.diagnoseStructure(id, name: type.name, at: syntax, diagnostics: &diagnostics)
     }
     return table
+  }
+
+  /// Names of `@propertyWrapper` types declared in these files. `@Implicit`
+  /// is always included: its declaration is in the library, not here.
+  static func propertyWrapperNames<Syntax>(
+    in files: [[SyntaxTree<Syntax>.TopLevelEntity]]
+  ) -> Set<String> {
+    var names: Set<String> = [ImplicitKeyword.Annotation.implicit]
+    for file in files {
+      for entity in file {
+        guard case let .declaration(.type(type)) = entity.value else { continue }
+        collectPropertyWrappers(type, into: &names)
+      }
+    }
+    return names
   }
 
   /// Adds already flattened entries of dependencies; local types win.
@@ -213,10 +239,35 @@ struct SpreadTable: Sendable {
     }
   }
 
+  private static func collectPropertyWrappers<Syntax>(
+    _ type: SyntaxTree<Syntax>.TypeDecl,
+    into names: inout Set<String>
+  ) {
+    if type.attributes.contains(where: {
+      $0.simpleIdentifier == ImplicitKeyword.SwiftAttribute.propertyWrapper
+    }) {
+      names.insert(type.name)
+    }
+    for member in type.members {
+      guard case let .declaration(.type(nested)) = member.value else { continue }
+      collectPropertyWrappers(nested, into: &names)
+    }
+  }
+
+  private static func precededByForeignWrapper<Syntax>(
+    _ attributes: SyntaxTree<Syntax>.Attributes,
+    marker: (SyntaxTree<Syntax>.Attribute) -> Bool,
+    wrappers: Set<String>
+  ) -> Bool {
+    guard let index = attributes.firstIndex(where: marker) else { return false }
+    return attributes[..<index].contains { $0.isForeignPropertyWrapper(wrappers) }
+  }
+
   private mutating func fill<Syntax>(
     _ id: TypeID,
     _ type: SyntaxTree<Syntax>.TypeDecl,
     known: Set<TypeID>,
+    wrappers: Set<String>,
     diagnostics: inout Diagnostics<Syntax>
   ) {
     var entry = Entry()
@@ -228,6 +279,22 @@ struct SpreadTable: Sendable {
         $0.simpleIdentifier == ImplicitKeyword.SwiftAttribute.available
       }
       for binding in variable.bindings {
+        if Self.precededByForeignWrapper(
+          variable.attributes, marker: \.isGiven, wrappers: wrappers
+        ) {
+          diagnostics.diagnose(
+            .init(value: Self.mustBeOutermostMessage(ImplicitKeyword.Annotation.given)),
+            at: binding.syntax
+          )
+        }
+        if Self.precededByForeignWrapper(
+          variable.attributes, marker: \.isSpread, wrappers: wrappers
+        ) {
+          diagnostics.diagnose(
+            .init(value: Self.mustBeOutermostMessage(ImplicitKeyword.Annotation.spread)),
+            at: binding.syntax
+          )
+        }
         if marked, restricted {
           let marker = variable.attributes.contains(where: \.isGiven)
             ? ImplicitKeyword.Annotation.given
@@ -354,6 +421,10 @@ struct SpreadTable: Sendable {
 
   static func availableMarkerMessage(_ marker: String, _ name: String) -> String {
     "'@\(marker)' on '\(name)' has '@available' that the generated spread method cannot guarantee"
+  }
+
+  static func mustBeOutermostMessage(_ marker: String) -> String {
+    "'@\(marker)' must be outermost"
   }
 }
 

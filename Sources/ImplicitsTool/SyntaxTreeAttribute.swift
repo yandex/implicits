@@ -25,6 +25,17 @@ extension SyntaxTree.Attribute {
     markerForm(ImplicitKeyword.Annotation.spread) != .none
   }
 
+  /// A property wrapper other than `@Given`, `@Spread` and `@Spreadable`.
+  /// `@Implicit` always counts: it lives in the library, not in this module.
+  /// Other wrappers count only when this module declares them, so an ordinary
+  /// attribute such as `@MainActor` or `@available` is not one.
+  func isForeignPropertyWrapper(_ declaredWrappers: Set<String>) -> Bool {
+    if isGiven || isSpread || isSpreadable { return false }
+    if isImplicit { return true }
+    guard let name = simpleIdentifier else { return false }
+    return declaredWrappers.contains(name)
+  }
+
   /// Unqualified `@Spread` is the user's property wrapper when the module
   /// declares one. `@Implicits.Spread` is always the marker.
   func isSpreadMarker(shadowedByWrapper: Bool) -> Bool {
