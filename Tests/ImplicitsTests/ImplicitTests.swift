@@ -277,8 +277,7 @@ struct ImplicitTests {
 
     let multipleIDsFactory = {
       [implicits = Implicits(
-        unsafeKeys:
-        Implicits.getRawKey(\.id),
+        unsafeKeys: Implicits.getRawKey(\.id),
         Implicits.getRawKey(\.launchID),
         Implicits.getRawKey(\.deviceID)
       )] in
