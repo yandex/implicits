@@ -49,7 +49,9 @@ enum SemaTreeBuilder<
   ) -> [[TopLevel]] {
     var context = ModuleContext(
       moduleName: modulename, dependencies: dependencies,
-      enableExporting: enableExporting
+      enableExporting: enableExporting,
+      spreadNameIsWrapper: moduleDeclaresSpreadWrapper(module),
+      propertyWrapperNames: SpreadTable.propertyWrapperNames(in: module.map(\.content))
     )
     let scouting = module.reduce(into: Scout.Result()) {
       $0 += Scout.lookaheadFile(
@@ -68,6 +70,35 @@ enum SemaTreeBuilder<
     diagnostics += context.diagnostics
 
     return semas
+  }
+
+  /// A property wrapper named `Spread` in this module shadows the marker on
+  /// an unqualified `@Spread`. `@Implicits.Spread` still names the marker.
+  private static func moduleDeclaresSpreadWrapper(_ module: [File]) -> Bool {
+    module.contains { file in
+      file.content.contains(where: declaresSpreadWrapper)
+    }
+  }
+
+  private static func declaresSpreadWrapper(_ entity: TopLevelEntity) -> Bool {
+    guard case let .declaration(.type(type)) = entity.value else { return false }
+    return typeDeclaresSpreadWrapper(type)
+  }
+
+  private static func typeDeclaresSpreadWrapper(_ type: SXT.TypeDecl) -> Bool {
+    if type.name == ImplicitKeyword.Annotation.spread,
+       type.attributes.contains(where: {
+         $0.simpleIdentifier == ImplicitKeyword.SwiftAttribute.propertyWrapper
+       }) {
+      return true
+    }
+    for member in type.members {
+      if case let .declaration(.type(nested)) = member.value,
+         typeDeclaresSpreadWrapper(nested) {
+        return true
+      }
+    }
+    return false
   }
 
   static func build(
@@ -677,9 +708,49 @@ enum SemaTreeBuilder<
         context: &context
       )
     }
+    let spreadNameIsWrapper = context.spreadNameIsWrapper
+    func isSpreadMarker(_ attribute: SXT.Attribute) -> Bool {
+      attribute.isSpreadMarker(shadowedByWrapper: spreadNameIsWrapper)
+    }
+    let wrappers = context.propertyWrapperNames
+    func precededByForeignWrapper(_ isMarker: (SXT.Attribute) -> Bool) -> Bool {
+      guard let index = attributes.firstIndex(where: isMarker) else { return false }
+      return attributes[..<index].contains { $0.isForeignPropertyWrapper(wrappers) }
+    }
+    if precededByForeignWrapper(isSpreadMarker) {
+      // The outer wrapper runs last. `@Spread` stays above `@Implicit` so the
+      // fields overwrite the value; any other property wrapper above it does not.
+      context.diagnose(.spreadMustBeOutermost, at: syntax)
+    }
+    if precededByForeignWrapper({ $0.isGiven }) {
+      context.diagnose(.givenMustBeOutermost, at: syntax)
+    }
+    if attributes.contains(where: isSpreadMarker) {
+      // Same inference as `@Implicit`: written type, `T(...)`, a typed local,
+      // parameter or `self.member`; anything else asks for an explicit type.
+      // Generic arguments are not part of the spread declaration.
+      if let type = binding.type {
+        nestedNodes.append(.init(
+          syntax: syntax,
+          node: .spread(
+            name: type.description,
+            components: type.spreadDeclarationPath() ?? []
+          )
+        ))
+      } else if let initializer = binding.initializer,
+                let type = context.resolveVariableType(initializer.value, syntax: syntax) {
+        nestedNodes.append(.init(
+          syntax: syntax,
+          node: .spread(
+            name: type.description,
+            components: type.namespace.value?.value ?? []
+          )
+        ))
+      }
+    }
     let implicit = analyzeBindingForImplicit(
       binding,
-      attributes: attributes,
+      attributes: attributes.filter { !isSpreadMarker($0) },
       context: &context
     )
     if let implicit {
@@ -1703,6 +1774,12 @@ extension DiagnosticMessage {
 
   fileprivate static let wrapedImplicitValue: Self =
     "'@Implicit' property wrapper must be outermost"
+
+  fileprivate static let spreadMustBeOutermost: Self =
+    .init(value: SpreadTable.mustBeOutermostMessage(ImplicitKeyword.Annotation.spread))
+
+  fileprivate static let givenMustBeOutermost: Self =
+    .init(value: SpreadTable.mustBeOutermostMessage(ImplicitKeyword.Annotation.given))
 
   fileprivate static let storedPropertyInSetMode: Self =
     "Stored Implicit property cannot have initial value"

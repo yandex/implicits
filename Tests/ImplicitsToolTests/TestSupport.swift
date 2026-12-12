@@ -157,6 +157,53 @@ func verify(
   return analysisRun.publicInterface
 }
 
+/// Analyzes source strings the way `verify` analyzes fixtures, including the
+/// module-interface round trip. Used when two modules must declare the same
+/// type name, which the shared compilation target cannot.
+func analyzeSources(
+  _ source: String,
+  filename: String,
+  modulename: String,
+  dependencies: [(modulename: String, filename: String, source: String)] = [],
+  sourceLocation: Testing.SourceLocation = #_sourceLocation
+) -> [Diagnostic] {
+  var interfaces = [ImplicitModuleInterface]()
+  for dependency in dependencies {
+    let interface = runAnalysis(
+      source: dependency.source,
+      filename: dependency.filename,
+      modulename: dependency.modulename,
+      dependencies: []
+    ).publicInterface
+    do {
+      let bytes = try interface.testSerialize()
+      try interfaces.append(.testDeserialize(from: bytes, sourceLocation: sourceLocation))
+    } catch {
+      Issue.record("Serialization failed: \(error)", sourceLocation: sourceLocation)
+    }
+  }
+  return runAnalysis(
+    source: source,
+    filename: filename,
+    modulename: modulename,
+    dependencies: interfaces
+  ).diagnostics
+}
+
+private func runAnalysis(
+  source: String,
+  filename: String,
+  modulename: String,
+  dependencies: [ImplicitModuleInterface]
+) -> StaticAnalysis.Result {
+  StaticAnalysis.run(
+    files: [.init(ast: Parser.parse(source: source), filename: filename)],
+    modulename: modulename,
+    dependencies: dependencies,
+    config: .init(traceUnresolved: false)
+  )
+}
+
 private enum DiagnosticErrorKind {
   case unexpectedDiagnostic
   case missingDiagnostic

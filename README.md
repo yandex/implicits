@@ -323,6 +323,55 @@ class App {
 
 This is equivalent to manually creating the derived implicit.
 
+#### Spreading a Graph's Fields with `@Spread`
+
+A graph often creates several objects that its siblings need from the scope. Instead of one `@Implicit` declaration per
+field at every creation site, the graph's type lists what it provides, and the creator spreads it with one line:
+
+```swift
+@Spreadable
+final class PolicyGraph {
+  @Given(\.passmanEnabled) let passmanEnabled: ObservableVariable<Bool>  // named key
+  @Given let syncSettings: SyncSettings                                  // type key
+  @Spread let network: NetworkGraph                                      // its givens too
+
+  @Given(\.historyEnabled)                                              // derived value
+  var historyEnabled: ObservableVariable<Bool> {
+    savingHistoryDisabled.map { !$0 }
+  }
+
+  let savingHistoryDisabled: ObservableVariable<Bool>                    // not provided
+}
+
+final class App {
+  init(_ scope: ImplicitScope) {
+    let scope = scope.nested()
+    defer { scope.end() }
+
+    @Spread var policy = PolicyGraph()         // passmanEnabled, SyncSettings, historyEnabled, NetworkGraph's givens
+    @Spread @Implicit var other = OtherGraph() // also puts OtherGraph itself
+    let settings = Settings(scope)             // reads them as before
+  }
+}
+```
+
+`@Spread var x = graph` means the same as the `@Implicit` declarations written in its place: every given field is read
+once, at that line, in declaration order, and written into the current scope. Consumers don't change.
+
+Rules:
+
+- `@Given` without a key needs an explicit type; with a key, the field type must match the key's value type.
+- `@Given` and member `@Spread` work only in the body of a `@Spreadable` struct, class or enum, not in extensions.
+- `@Given lazy var` is rejected: spread would initialize it at the spread site.
+- `@Given`, `@Spreadable` and `@Spread` must be outermost. A property wrapper — `@Implicit`, or a `@propertyWrapper` type declared in the same module — may not precede them. `@Spread @Implicit` is the one allowed composition: the value is spread and then stored. `@Implicit @Spread` is rejected. `@MainActor` and `@available` are not property wrappers. Any other attribute above `@Implicit` is still rejected.
+- Between a spread and an explicit `@Implicit` declaration of the same key, the later one wins; two explicit
+  declarations of one key are still an error.
+- A `@MainActor` type gets a main-actor-isolated conformance, so it is spread from the main actor.
+- In a generic type, a field whose type depends on a generic parameter needs a named key; protocols and actors can't be
+  `@Spreadable`.
+- The analyzer infers the type of `@Spread var x = …` like for `@Implicit`; write the type when it can't
+  (`@Spread var policy: PolicyGraph = app.policyGraph`).
+
 ## Build-Time Analysis
 
 The analyzer tracks implicit dependencies at compile time, generating interface files that propagate through your module dependency graph. This provides type safety and IDE integration.
