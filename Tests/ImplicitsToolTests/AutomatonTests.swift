@@ -114,13 +114,13 @@ struct AutomatonTests {
 
   @Test func `zero or more repeats only its own group`() {
     var me = TestAutomaton()
-    me.addPattern("aa", value: 1)
-    me.addPattern("a*", value: 2)
-    me.addPattern("c?(de)*", value: 3)
+    let patterns: [(TestAutomaton.Pattern, Int)] = [("aa", 1), ("a*", 2), ("c?(de)*", 3)]
+    me.addPatterns(patterns)
 
     me.check("aa", expected: [1, 2])
     me.check("aaa", expected: [2])
     me.check("cdede", expected: [3])
+    me.check("ccde", expected: [])
     me.check("dec", expected: [])
     me.check("dee", expected: [])
   }
