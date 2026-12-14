@@ -888,10 +888,6 @@ extension DiagnosticMessage {
     "Type with '@Implicit' stored properties or stored implicits bag must have an initializer with 'scope' argument"
 
   // Unresolved #if blocks
-  fileprivate static let unresolvedIfConfigCondition: Self =
-    "Unable to resolve condition"
-  fileprivate static let noMutationInIfConfig: Self =
-    "Cannot mutate implicit context inside '#if' block with unresolved condition"
   fileprivate static let noScopeInIfConfig: Self =
     "Cannot create implicit scope inside '#if' block with unresolved condition"
 }

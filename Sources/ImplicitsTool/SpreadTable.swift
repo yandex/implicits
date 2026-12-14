@@ -58,8 +58,11 @@ struct SpreadTable: Sendable {
     /// Errors of this type, carried to another module. Empty when `keys` is
     /// the flattened spread.
     var failures: [String] = []
-    /// Internal type: other modules see it only through `@testable import`.
-    var testable = false
+    /// Effective visibility; an internal type of another module is seen
+    /// only through `@testable import`.
+    var visibility: Visibility = .public
+
+    var isTestableOnly: Bool { visibility.lessOrEqualVisible(than: .internal) }
   }
 
   /// Where a spread or a nested `@Spread` field names its type.
@@ -88,7 +91,7 @@ struct SpreadTable: Sendable {
   static func build<Syntax>(
     _ files: [(name: String, content: [SyntaxTree<Syntax>.TopLevelEntity])],
     module: String,
-    dependencies: [ImplicitModuleInterface.Spreadable] = [],
+    dependencies: [ImplicitModuleInterface] = [],
     diagnostics: inout Diagnostics<Syntax>
   ) -> SpreadTable {
     var found: [Found<Syntax>] = []
@@ -101,7 +104,8 @@ struct SpreadTable: Sendable {
     let wrappers = propertyWrapperNames(in: files.map(\.content))
     var table = SpreadTable(module: module)
     table.declared = Set(found.map(\.id))
-    table.merge(dependencies)
+    table.merge(dependencies.flatMap(\.spreadables), visibility: .public)
+    table.merge(dependencies.flatMap(\.testableSpreadables), visibility: .internal)
     let spreadables = found.filter { $0.type.attributes.contains(where: \.isSpreadable) }
     for type in spreadables {
       table.fill(type, wrappers: wrappers, diagnostics: &diagnostics)
@@ -159,12 +163,14 @@ struct SpreadTable: Sendable {
   }
 
   /// Adds already flattened entries of dependencies.
-  mutating func merge(_ spreadables: [ImplicitModuleInterface.Spreadable]) {
+  mutating func merge(
+    _ spreadables: [ImplicitModuleInterface.Spreadable], visibility: Visibility
+  ) {
     for spreadable in spreadables {
       guard let id = TypeID(qualified: spreadable.type), id.module != module,
             types[id] == nil else { continue }
       types[id] = Entry(
-        keys: spreadable.keys, failures: spreadable.failures, testable: spreadable.testable
+        keys: spreadable.keys, failures: spreadable.failures, visibility: visibility
       )
     }
   }
@@ -173,24 +179,24 @@ struct SpreadTable: Sendable {
   /// the module interface. An invalid spread is exported with its diagnostic
   /// text, so another module reports the duplicate or the cycle instead of an
   /// unknown type.
-  func exported() -> [ImplicitModuleInterface.Spreadable] {
-    let local = types.filter { $0.key.module == module && $0.key.file == nil }
-    return local.sorted { $0.key.qualified < $1.key.qualified }.compactMap { id, entry in
-      let testable = entry.testable
+  func exported(
+    where isIncluded: (Visibility) -> Bool
+  ) -> [ImplicitModuleInterface.Spreadable] {
+    let local = types.filter {
+      $0.key.module == module && $0.key.file == nil && isIncluded($0.value.visibility)
+    }
+    return local.sorted { $0.key.qualified < $1.key.qualified }.compactMap { id, _ in
       switch flatten(id) {
       case let .keys(keys, duplicates, unknown) where duplicates.isEmpty && unknown.isEmpty:
-        return .init(type: id.qualified, keys: keys, testable: testable)
+        return .init(type: id.qualified, keys: keys, failures: [])
       case let .failed(messages):
-        return .init(type: id.qualified, keys: [], failures: messages, testable: testable)
+        return .init(type: id.qualified, keys: [], failures: messages)
       case let .cycle(path):
-        return .init(
-          type: id.qualified, keys: [], failures: [Self.cyclicSpreadMessage(path)],
-          testable: testable
-        )
+        return .init(type: id.qualified, keys: [], failures: [Self.cyclicSpreadMessage(path)])
       case let .keys(_, duplicates, unknown):
         let failures = duplicates.map { Self.duplicateSpreadKeyMessage(id.pathDescription, $0) }
           + unknown.map { Self.notSpreadableMessage($0) }
-        return .init(type: id.qualified, keys: [], failures: failures, testable: testable)
+        return .init(type: id.qualified, keys: [], failures: failures)
       case .unknownType:
         return nil
       }
@@ -219,7 +225,7 @@ struct SpreadTable: Sendable {
     let testableModules = Set(imports.filter(\.testable).map(\.module))
     let foreign = types.filter { id, entry in
       id.module != module && id.path == components
-        && (!entry.testable || testableModules.contains(id.module))
+        && (!entry.isTestableOnly || testableModules.contains(id.module))
     }.map(\.key)
     if foreign.isEmpty { return .unknown }
     if foreign.count == 1, let only = foreign.first { return .found(only) }
@@ -362,9 +368,9 @@ struct SpreadTable: Sendable {
           enclosingVisibility: enclosingVisibility,
           defaultVisibility: defaultVisibility, into: &found
         )
-      case let .declaration(.memberBlock(block)):
+      case let .ifConfig(ifConfig):
         collect(
-          members: block, module: module, site: site,
+          members: ifConfig.clauses.flatMap(\.body), module: module, site: site,
           enclosingVisibility: enclosingVisibility,
           defaultVisibility: defaultVisibility, into: &found
         )
@@ -404,11 +410,11 @@ struct SpreadTable: Sendable {
     diagnostics: inout Diagnostics<Syntax>
   ) {
     var builder = EntryBuilder()
-    builder.entry.testable = found.visibility.lessOrEqualVisible(than: .internal)
+    builder.entry.visibility = found.visibility
     var site = found.site
     site.enclosing = found.id.path
     fill(
-      members: found.type.members, block: nil, site: site, wrappers: wrappers,
+      members: found.type.members, clause: nil, site: site, wrappers: wrappers,
       into: &builder, diagnostics: &diagnostics
     )
     let entry = builder.entry
@@ -423,8 +429,10 @@ struct SpreadTable: Sendable {
     }
   }
 
-  /// Fields under `#if` are read from every clause. One key in two clauses
-  /// is not a duplicate; a key repeated outside them still is.
+  /// A field under `#if` with an unresolved condition is an error, as an
+  /// `@Implicit` declaration there is; its key is still read so the error
+  /// does not repeat at spread sites. One key in two clauses is not also
+  /// reported as a duplicate.
   private struct EntryBuilder {
     var entry = Entry()
     var diagnosed = false
@@ -449,9 +457,13 @@ struct SpreadTable: Sendable {
     }
   }
 
+  /// Unresolved `#if` clause around a field: its number within the type and
+  /// the condition it depends on.
+  private typealias Clause<Syntax> = (block: Int, condition: Syntax)
+
   private func fill<Syntax>(
     members: SyntaxTree<Syntax>.MemberBlock,
-    block: Int?,
+    clause: Clause<Syntax>?,
     site: Site,
     wrappers: Set<String>,
     into builder: inout EntryBuilder,
@@ -461,15 +473,17 @@ struct SpreadTable: Sendable {
       switch member.value {
       case let .declaration(.variable(variable)):
         fill(
-          variable, block: block, site: site, wrappers: wrappers,
+          variable, clause: clause, site: site, wrappers: wrappers,
           into: &builder, diagnostics: &diagnostics
         )
-      case let .declaration(.memberBlock(nested)):
-        builder.blocks += 1
-        fill(
-          members: nested, block: builder.blocks, site: site, wrappers: wrappers,
-          into: &builder, diagnostics: &diagnostics
-        )
+      case let .ifConfig(ifConfig):
+        for (condition, body) in ifConfig.clausesWithConditions(fallback: member.syntax) {
+          builder.blocks += 1
+          fill(
+            members: body, clause: (builder.blocks, condition), site: site,
+            wrappers: wrappers, into: &builder, diagnostics: &diagnostics
+          )
+        }
       case .declaration, .initializer:
         break
       }
@@ -478,7 +492,7 @@ struct SpreadTable: Sendable {
 
   private func fill<Syntax>(
     _ variable: SyntaxTree<Syntax>.VariableDecl,
-    block: Int?,
+    clause: Clause<Syntax>?,
     site: Site,
     wrappers: Set<String>,
     into builder: inout EntryBuilder,
@@ -488,7 +502,12 @@ struct SpreadTable: Sendable {
     let restricted = variable.attributes.contains {
       $0.simpleIdentifier == ImplicitKeyword.SwiftAttribute.available
     }
+    let block = clause?.block
     for binding in variable.bindings {
+      if marked, let condition = clause?.condition {
+        diagnostics.diagnose(.noMutationInIfConfig, at: binding.syntax)
+        diagnostics.note(.unresolvedIfConfigCondition, at: condition)
+      }
       if Self.precededByForeignWrapper(
         variable.attributes, marker: \.isGiven, wrappers: wrappers
       ) {

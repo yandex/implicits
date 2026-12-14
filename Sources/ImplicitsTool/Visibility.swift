@@ -4,7 +4,7 @@
 /// `default` value is used when no visibility keyword provided.
 /// ```
 /// private class Foo { ... }
-public enum Visibility: Hashable {
+public enum Visibility: Hashable, Sendable {
   case `default`
   case `private`
   case `fileprivate`

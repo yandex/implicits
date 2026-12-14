@@ -40,31 +40,28 @@ public struct ImplicitModuleInterface: Equatable, Sendable {
     public var type: String
     public var keys: [ImplicitKey]
     /// Duplicate, cycle, or unknown-nested errors of this type. Empty when
-    /// `keys` is the flattened spread. Appended so older readers are not
-    /// required; this format is still unreleased.
+    /// `keys` is the flattened spread.
     public var failures: [String]
-    /// Internal type: visible only through `@testable import`.
-    public var testable: Bool
 
-    public init(
-      type: String, keys: [ImplicitKey], failures: [String] = [], testable: Bool = false
-    ) {
+    public init(type: String, keys: [ImplicitKey], failures: [String]) {
       self.type = type
       self.keys = keys
       self.failures = failures
-      self.testable = testable
     }
   }
 
-  /// Spreadable types defined in the module.
+  /// Externally visible spreadable types.
   public var spreadables: [Spreadable]
+  /// Spreadable types that are only visible when `@testable import` is used
+  public var testableSpreadables: [Spreadable]
 
   public init(
     module: String, symbols: [Symbol],
     testableSymbols: [Symbol],
     definedKeypathKeys: [DefinedKey],
     reexportedModules: [String],
-    spreadables: [Spreadable] = []
+    spreadables: [Spreadable],
+    testableSpreadables: [Spreadable]
   ) {
     self.module = module
     self.symbols = symbols
@@ -72,6 +69,7 @@ public struct ImplicitModuleInterface: Equatable, Sendable {
     self.definedKeypathKeys = definedKeypathKeys
     self.reexportedModules = reexportedModules
     self.spreadables = spreadables
+    self.testableSpreadables = testableSpreadables
   }
 }
 
@@ -85,7 +83,8 @@ extension ImplicitModuleInterface: Serializable {
       testableSymbols: .init(from: &stream),
       definedKeypathKeys: .init(from: &stream),
       reexportedModules: .init(from: &stream),
-      spreadables: .init(from: &stream)
+      spreadables: .init(from: &stream),
+      testableSpreadables: .init(from: &stream)
     )
   }
 
@@ -98,6 +97,7 @@ extension ImplicitModuleInterface: Serializable {
     try definedKeypathKeys.serialize(to: &buffer)
     try reexportedModules.serialize(to: &buffer)
     try spreadables.serialize(to: &buffer)
+    try testableSpreadables.serialize(to: &buffer)
   }
 }
 
@@ -108,8 +108,7 @@ extension ImplicitModuleInterface.Spreadable: Serializable {
     try self.init(
       type: String(from: &stream),
       keys: .init(from: &stream),
-      failures: .init(from: &stream),
-      testable: .init(from: &stream)
+      failures: .init(from: &stream)
     )
   }
 
@@ -119,7 +118,6 @@ extension ImplicitModuleInterface.Spreadable: Serializable {
     try type.serialize(to: &buffer)
     try keys.serialize(to: &buffer)
     try failures.serialize(to: &buffer)
-    try testable.serialize(to: &buffer)
   }
 }
 

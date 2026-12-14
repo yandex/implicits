@@ -194,7 +194,40 @@ struct SpreadAnalysisTests {
     #expect(messages == ["Type 'NotSpreadable' is not '@Spreadable' or has no '@Given' fields"])
   }
 
-  @Test func `given under if config`() {
+  @Test func `markers under an unresolved if config are context mutations`() {
+    let source = """
+    import Implicits
+
+    struct Flag {}
+    struct Leaf {}
+
+    @Spreadable
+    struct Inner {
+      @Given var leaf: Leaf { Leaf() }
+    }
+
+    @Spreadable
+    struct Graph {
+      @Given var always: Int { 1 }
+    #if DEBUG
+      @Given var flag: Flag { Flag() }
+    #else
+      @Spread var inner: Inner { Inner() }
+    #endif
+    }
+    """
+    let diagnostics = analyzeSources(
+      source, filename: "if_config.swift", modulename: "App"
+    ).map { "\($0.loc.line) \($0.severity.render()): \($0.message)" }
+    #expect(diagnostics.sorted() == [
+      "14 note: Unable to resolve condition",
+      "14 note: Unable to resolve condition",
+      "15 error: Cannot mutate implicit context inside '#if' block with unresolved condition",
+      "17 error: Cannot mutate implicit context inside '#if' block with unresolved condition",
+    ])
+  }
+
+  @Test func `markers under a resolved if config keep only the active clause`() {
     let source = """
     import Implicits
 
@@ -203,12 +236,10 @@ struct SpreadAnalysisTests {
 
     @Spreadable
     struct Graph {
+      @Given var flag: Flag { Flag() }
     #if DEBUG
-      @Given var flag: Flag { Flag() }
+      @Given var debugFlag: Flag { Flag() }
     #else
-      @Given var flag: Flag { Flag() }
-    #endif
-    #if os(iOS)
       @Given var other: Other { Other() }
     #endif
     }
@@ -217,32 +248,22 @@ struct SpreadAnalysisTests {
       let scope = ImplicitScope()
       defer { scope.end() }
       @Spread var graph = value
-      @Implicit() var flag: Flag
       @Implicit() var other: Other
     }
     """
-    expectNoDiagnostics(
-      analyzeSources(source, filename: "if_config.swift", modulename: "App")
-    )
-  }
-
-  @Test func `given under if config still repeats an unconditional key`() {
-    let source = """
-    import Implicits
-
-    struct Flag {}
-
-    @Spreadable
-    struct Graph {
-      @Given var flag: Flag { Flag() }
-    #if DEBUG
-      @Given var debugFlag: Flag { Flag() }
-    #endif
-    }
-    """
-    let messages = analyzeSources(source, filename: "if_config_dup.swift", modulename: "App")
-      .map(\.message)
-    #expect(messages == ["Spread of 'Graph' provides 'Flag' more than once"])
+    let debug = analyzeSources(
+      source, filename: "if_config_debug.swift", modulename: "App",
+      compilationConditions: .enabled(["DEBUG"])
+    ).map(\.message)
+    #expect(debug.sorted() == [
+      "Spread of 'Graph' provides 'Flag' more than once",
+      "Spread of 'Graph' provides 'Flag' more than once",
+      "Unresolved requirement: Other",
+    ])
+    expectNoDiagnostics(analyzeSources(
+      source, filename: "if_config_release.swift", modulename: "App",
+      compilationConditions: .enabled([])
+    ))
   }
 
   @Test func `spreadable in an extension and under top-level if config`() {
@@ -349,10 +370,54 @@ struct SpreadAnalysisTests {
       "Type 'Internal' is ambiguous; qualify it as 'OwnerA.Internal' or 'OwnerB.Internal'",
     ])
 
-    let interface = analyzeModule([("a.swift", ownerA)], modulename: "OwnerA")
-      .publicInterface.spreadables
-    #expect(interface.map(\.type) == ["OwnerA.Internal"])
-    #expect(interface.map(\.testable) == [true])
+    let interfaceA = analyzeModule([("a.swift", ownerA)], modulename: "OwnerA").publicInterface
+    #expect(interfaceA.spreadables.isEmpty)
+    #expect(interfaceA.testableSpreadables.map(\.type) == ["OwnerA.Internal"])
+  }
+
+  @Test func `testable spreadables follow testable symbols`() {
+    let source = """
+    import Implicits
+
+    struct InternalValue {}
+    package struct PackageValue {}
+    public struct PublicValue {}
+
+    @Spreadable
+    struct InternalGraph {
+      @Given var value: InternalValue = InternalValue()
+    }
+
+    @Spreadable
+    package struct PackageGraph {
+      @Given package var value: PackageValue = PackageValue()
+    }
+
+    @Spreadable
+    public struct PublicGraph {
+      @Given public var value: PublicValue = PublicValue()
+    }
+
+    internal func internalFunction() {}
+    package func packageFunction() {}
+    public func publicFunction() {}
+    """
+    let interface = analyzeModule([("owner.swift", source)], modulename: "Owner")
+      .publicInterface
+    func names(_ symbols: [ImplicitModuleInterface.Symbol]) -> [String] {
+      symbols.compactMap {
+        switch $0.info.kind {
+        case let .staticFunction(name), let .memberFunction(name): name
+        default: nil
+        }
+      }.sorted()
+    }
+    #expect(names(interface.symbols) == ["packageFunction", "publicFunction"])
+    #expect(names(interface.testableSymbols) == ["internalFunction", "packageFunction"])
+    #expect(interface.spreadables.map(\.type) == ["Owner.PackageGraph", "Owner.PublicGraph"])
+    #expect(
+      interface.testableSpreadables.map(\.type) == ["Owner.InternalGraph", "Owner.PackageGraph"]
+    )
   }
 
   @Test func `spread without a local scope is reported once`() {

@@ -166,12 +166,14 @@ func analyzeSources(
   filename: String,
   modulename: String,
   dependencies: [(modulename: String, filename: String, source: String)] = [],
+  compilationConditions: CompilationConditionsConfig = .unknown,
   sourceLocation: Testing.SourceLocation = #_sourceLocation
 ) -> [Diagnostic] {
   analyzeModule(
     [(filename, source)],
     modulename: modulename,
     dependencies: dependencies.map { ($0.modulename, [($0.filename, $0.source)]) },
+    compilationConditions: compilationConditions,
     sourceLocation: sourceLocation
   ).diagnostics
 }
@@ -180,6 +182,7 @@ func analyzeModule(
   _ files: [(filename: String, source: String)],
   modulename: String,
   dependencies: [(modulename: String, files: [(filename: String, source: String)])] = [],
+  compilationConditions: CompilationConditionsConfig = .unknown,
   sourceLocation: Testing.SourceLocation = #_sourceLocation
 ) -> StaticAnalysis.Result {
   var interfaces = [ImplicitModuleInterface]()
@@ -187,7 +190,8 @@ func analyzeModule(
     let interface = runAnalysis(
       files: dependency.files,
       modulename: dependency.modulename,
-      dependencies: interfaces
+      dependencies: interfaces,
+      compilationConditions: compilationConditions
     ).publicInterface
     do {
       let bytes = try interface.testSerialize()
@@ -196,7 +200,10 @@ func analyzeModule(
       Issue.record("Serialization failed: \(error)", sourceLocation: sourceLocation)
     }
   }
-  return runAnalysis(files: files, modulename: modulename, dependencies: interfaces)
+  return runAnalysis(
+    files: files, modulename: modulename, dependencies: interfaces,
+    compilationConditions: compilationConditions
+  )
 }
 
 func expectNoDiagnostics(
@@ -213,13 +220,14 @@ func expectNoDiagnostics(
 private func runAnalysis(
   files: [(filename: String, source: String)],
   modulename: String,
-  dependencies: [ImplicitModuleInterface]
+  dependencies: [ImplicitModuleInterface],
+  compilationConditions: CompilationConditionsConfig
 ) -> StaticAnalysis.Result {
   StaticAnalysis.run(
     files: files.map { .init(ast: Parser.parse(source: $0.source), filename: $0.filename) },
     modulename: modulename,
     dependencies: dependencies,
-    config: .init(traceUnresolved: false)
+    config: .init(compilationConditions: compilationConditions, traceUnresolved: false)
   )
 }
 

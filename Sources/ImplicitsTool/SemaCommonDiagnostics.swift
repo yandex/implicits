@@ -12,4 +12,10 @@ extension DiagnosticMessage {
   }
 
   static let foundCandidate: Self = "Found this candidate"
+
+  // Unresolved #if blocks
+  static let unresolvedIfConfigCondition: Self =
+    "Unable to resolve condition"
+  static let noMutationInIfConfig: Self =
+    "Cannot mutate implicit context inside '#if' block with unresolved condition"
 }

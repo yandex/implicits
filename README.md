@@ -369,6 +369,8 @@ Rules:
   rejected. `@MainActor` and `@available` are not property wrappers. Any other attribute above `@Implicit` is still
   rejected.
 - A local `@Spread` needs a value: `@Spread var x: T` without one writes nothing, and the analyzer rejects it.
+- A `@Given` or member `@Spread` under `#if` whose condition the analyzer can't resolve is an error, like an
+  `@Implicit` declaration there. The SPM plugin passes no conditions, so every `#if` condition is unresolved for it.
 - Between a spread and an explicit `@Implicit` declaration of the same key, the later one wins; two explicit
   declarations of one key are still an error.
 - A `@MainActor` type gets a main-actor-isolated conformance, so it is spread from the main actor.

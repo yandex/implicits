@@ -94,7 +94,7 @@ public enum StaticAnalysis {
     let spreadTable = SpreadTable.build(
       syntaxTrees,
       module: modulename,
-      dependencies: dependencies.flatMap(\.spreadables),
+      dependencies: dependencies,
       diagnostics: &diagnostics
     )
 
@@ -129,14 +129,18 @@ public enum StaticAnalysis {
       syntaxTrees, scope: .module, dependencies: dependenciesForSema
     ).symbols.map { ($0.0.mapSyntax(\.codeLocation), $0.1) }
 
+    // Package declarations are in both lists.
+    let isExternal = { (v: Visibility) in v.moreOrEqualVisible(than: .package) }
+    let isTestable = { (v: Visibility) in
+      v.moreOrEqualVisible(than: .internal) && v.lessOrEqualVisible(than: .package)
+    }
     let externalSymbols = publicFunctions.compactMap {
-      $0.1.moreOrEqualVisible(than: .package) ? ImplicitModuleInterface.Symbol(
+      isExternal($0.1) ? ImplicitModuleInterface.Symbol(
         info: $0.0, requirements: externalFuncsWithImplicits[$0.0]
       ) : nil
     }
     let testableSymbols = publicFunctions.compactMap {
-      $0.1.moreOrEqualVisible(than: .internal) &&
-        $0.1.lessOrEqualVisible(than: .package) ? ImplicitModuleInterface.Symbol(
+      isTestable($0.1) ? ImplicitModuleInterface.Symbol(
           info: $0.0, requirements: testableFuncsWithImplicits[$0.0]
         ) : nil
     }
@@ -166,7 +170,8 @@ public enum StaticAnalysis {
         .filter { $0.visibility.moreOrEqualVisible(than: .package) }
         .map { .init(name: $0.name, type: $0.type) },
       reexportedModules: reexportedModules.map(\.moduleName),
-      spreadables: spreadTable.exported()
+      spreadables: spreadTable.exported(where: isExternal),
+      testableSpreadables: spreadTable.exported(where: isTestable)
     )
 
     return Result(

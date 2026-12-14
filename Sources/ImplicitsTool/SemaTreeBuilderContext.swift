@@ -208,7 +208,7 @@ extension SemaTreeBuilder {
           }
         case .initializer, .declaration(.function),
              .declaration(.memberBlock), .declaration(.protocol),
-             .declaration(.type):
+             .declaration(.type), .ifConfig:
           break
         }
       }
