@@ -560,14 +560,9 @@ extension SemaTreeBuilder.Context {
       return nil
     }
     if candidates.count > 1 {
-      diagnostics
-        .diagnose(.ambiguousUseOf(matched.callableSignature), at: syntax)
-      for candidate in candidates {
-        diagnostics
-          .diagnose(
-            .foundCandidate, at: candidate.syntax, severity: .note
-          )
-      }
+      diagnostics.diagnoseAmbiguousUse(
+        of: matched.callableSignature, at: syntax, candidates: candidates.map(\.syntax)
+      )
       return nil
     }
     return matched.callableSignature
@@ -604,10 +599,7 @@ extension SemaTreeBuilder.Context {
       if rest.allSatisfy({ $0.0 == type.0 }) {
         return type.0
       } else {
-        diagnostics.diagnose(.ambiguousUseOf(type.1), at: syntax)
-        for t in types {
-          diagnostics.diagnose(.foundCandidate, at: t.2, severity: .note)
-        }
+        diagnostics.diagnoseAmbiguousUse(of: type.1, at: syntax, candidates: types.map(\.2))
         return nil
       }
     } else {

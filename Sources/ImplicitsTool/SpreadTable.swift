@@ -63,6 +63,11 @@ struct SpreadTable: Sendable {
     var visibility: Visibility = .public
 
     var isTestableOnly: Bool { visibility.lessOrEqualVisible(than: .internal) }
+
+    func hasSameSpread(as other: Entry) -> Bool {
+      Set(keys) == Set(other.keys) && Set(nested) == Set(other.nested)
+        && Set(unknownNested) == Set(other.unknownNested) && failures == other.failures
+    }
   }
 
   /// Where a spread or a nested `@Spread` field names its type.
@@ -87,13 +92,15 @@ struct SpreadTable: Sendable {
   /// shadows an imported one with the same name.
   var declared: Set<TypeID> = []
 
-  /// Table of the module's own types with `dependencies` merged in.
+  /// Table of the module's own types with `dependencies` merged in, and the
+  /// declarations of each type that `#if` clauses declare with different
+  /// fields: a spread of such a type is ambiguous.
   static func build<Syntax>(
     _ files: [(name: String, content: [SyntaxTree<Syntax>.TopLevelEntity])],
     module: String,
     dependencies: [ImplicitModuleInterface] = [],
     diagnostics: inout Diagnostics<Syntax>
-  ) -> SpreadTable {
+  ) -> (table: SpreadTable, ambiguous: [TypeID: [Syntax]]) {
     var found: [Found<Syntax>] = []
     for file in files {
       let site = Site(file: file.name, imports: imports(of: file.content))
@@ -107,8 +114,20 @@ struct SpreadTable: Sendable {
     table.merge(dependencies.flatMap(\.spreadables), visibility: .public)
     table.merge(dependencies.flatMap(\.testableSpreadables), visibility: .internal)
     let spreadables = found.filter { $0.type.attributes.contains(where: \.isSpreadable) }
+    var declarations: [TypeID: [Syntax]] = [:]
+    var ambiguous: [TypeID: [Syntax]] = [:]
     for type in spreadables {
+      let previous = table.types[type.id]
       table.fill(type, wrappers: wrappers, diagnostics: &diagnostics)
+      declarations[type.id, default: []].append(type.syntax)
+      if let previous, let current = table.types[type.id], !previous.hasSameSpread(as: current) {
+        ambiguous[type.id] = []
+      }
+    }
+    for id in ambiguous.keys {
+      ambiguous[id] = declarations[id]
+      // Other modules see the error without the candidates.
+      table.types[id]?.failures = [DiagnosticMessage.ambiguousUseOf(id.pathDescription).value]
     }
     var diagnosed = Set<TypeID>()
     for type in spreadables {
@@ -126,7 +145,7 @@ struct SpreadTable: Sendable {
         )
       }
     }
-    return table
+    return (table, ambiguous)
   }
 
   static func imports<Syntax>(

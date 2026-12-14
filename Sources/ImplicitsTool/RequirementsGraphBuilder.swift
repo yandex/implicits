@@ -8,10 +8,12 @@ func buildRequirementsGraph<Syntax, File>(
   )],
   diagnostics: inout Diagnostics<Syntax>,
   dependencies: [(symbol: SymbolInfo<Syntax>, reqs: [ImplicitKey]?)],
-  spreadTable: SpreadTable = SpreadTable()
+  spreadTable: SpreadTable = SpreadTable(),
+  spreadCandidates: [SpreadTable.TypeID: [Syntax]] = [:]
 ) -> RequirementsGraph<Syntax, File> {
   var unresolved = UnresolvedGraph<Syntax, File>()
   unresolved.spreadTable = spreadTable
+  unresolved.spreadCandidates = spreadCandidates
   for dep in dependencies {
     guard let reqs = dep.reqs else { continue }
     _ = unresolved.addNode(
@@ -49,6 +51,8 @@ private struct UnresolvedGraph<Syntax, File> {
   var namedImplicitsWrappers = [ReqGraph.WrapperInfo<Idx>]()
   var seenWrapperNames = [String: Syntax?]() // nil = already reported duplicate
   var spreadTable = SpreadTable()
+  /// Declarations of a type that `#if` clauses declare with different fields.
+  var spreadCandidates: [SpreadTable.TypeID: [Syntax]] = [:]
   var spreadImports: [SpreadTable.Import] = []
   var diagnostics = Diagnostics()
   var publicInterface = [(Idx, SymbolInfo<Syntax>)]()
@@ -108,12 +112,9 @@ private struct UnresolvedGraph<Syntax, File> {
         continue
       }
       guard defs.count == 1 else {
-        diagnostics
-          .diagnose(.ambiguousUseOf(symbol), at: graph[idx].payload)
-        for def in defs {
-          let candidate = graph[def].payload
-          diagnostics.note(.foundCandidate, at: candidate)
-        }
+        diagnostics.diagnoseAmbiguousUse(
+          of: symbol, at: graph[idx].payload, candidates: defs.map { graph[$0].payload }
+        )
         continue
       }
       graph.addEdge(from: idx, to: def)
@@ -649,6 +650,10 @@ extension UnresolvedGraph {
           at: sema.syntax
         )
       case let .found(id):
+        if let candidates = spreadCandidates[id] {
+          diagnostics.diagnoseAmbiguousUse(of: name, at: sema.syntax, candidates: candidates)
+          break
+        }
         switch spreadTable.flatten(id) {
         case .unknownType:
           diagnostics.diagnose(.notSpreadable(name), at: sema.syntax)

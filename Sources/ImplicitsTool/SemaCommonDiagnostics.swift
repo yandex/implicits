@@ -7,7 +7,7 @@ extension DiagnosticMessage {
     "Unresolved symbol '\(symbol)'"
   }
 
-  static func ambiguousUseOf(_ symbol: Symbol) -> Self {
+  static func ambiguousUseOf(_ symbol: some CustomStringConvertible) -> Self {
     "Ambiguous use of '\(symbol)'"
   }
 
@@ -18,4 +18,18 @@ extension DiagnosticMessage {
     "Unable to resolve condition"
   static let noMutationInIfConfig: Self =
     "Cannot mutate implicit context inside '#if' block with unresolved condition"
+}
+
+extension Diagnostics {
+  /// `Ambiguous use of …` at the use, with a note at every candidate.
+  mutating func diagnoseAmbiguousUse(
+    of name: some CustomStringConvertible,
+    at syntax: Syntax,
+    candidates: some Sequence<Syntax>
+  ) {
+    diagnose(.ambiguousUseOf(name), at: syntax)
+    for candidate in candidates {
+      note(.foundCandidate, at: candidate)
+    }
+  }
 }

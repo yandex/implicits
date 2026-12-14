@@ -163,6 +163,32 @@ struct StaticAnalysisTests {
     verify(file: "spread_order.swift")
   }
 
+  @Test func `member under a false if config is dropped`() {
+    let source = """
+    import Implicits
+
+    public struct Holder {
+      public func always() {}
+    #if FLAG
+      public func flagOnly() {}
+    #endif
+    }
+    """
+    func names(_ conditions: Set<String>) -> [String] {
+      analyzeModule(
+        [("holder.swift", source)], modulename: "Owner",
+        compilationConditions: .enabled(conditions)
+      ).publicInterface.symbols.compactMap {
+        switch $0.info.kind {
+        case let .memberFunction(name), let .staticFunction(name): name
+        default: nil
+        }
+      }.sorted()
+    }
+    #expect(names([]) == ["always"])
+    #expect(names(["FLAG"]) == ["always", "flagOnly"])
+  }
+
   @Test func `same spread type name in two modules`() {
     let ownerA = """
     import Implicits

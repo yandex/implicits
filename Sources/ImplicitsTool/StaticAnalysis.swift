@@ -91,7 +91,7 @@ public enum StaticAnalysis {
       diagnostics: &diagnostics
     )
 
-    let spreadTable = SpreadTable.build(
+    let (spreadTable, ambiguousSpreadables) = SpreadTable.build(
       syntaxTrees,
       module: modulename,
       dependencies: dependencies,
@@ -108,7 +108,8 @@ public enum StaticAnalysis {
       }} + dependencies.flatMap { $0.testableSymbols.map { symbol in
         (symbol.info.mapSyntax { .external($0) }, symbol.requirements)
       }},
-      spreadTable: spreadTable
+      spreadTable: spreadTable,
+      spreadCandidates: ambiguousSpreadables
     )
     let checked = reqGraph.resolveRequirements(
       diagnostics: &diagnostics,
