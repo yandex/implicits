@@ -116,9 +116,10 @@ struct SpreadTable: Sendable {
     let spreadables = found.filter { $0.type.attributes.contains(where: \.isSpreadable) }
     var declarations: [TypeID: [Syntax]] = [:]
     var ambiguous: [TypeID: [Syntax]] = [:]
+    var nestedFields: [(type: TypeID, syntax: Syntax)] = []
     for type in spreadables {
       let previous = table.types[type.id]
-      table.fill(type, wrappers: wrappers, diagnostics: &diagnostics)
+      nestedFields += table.fill(type, wrappers: wrappers, diagnostics: &diagnostics)
       declarations[type.id, default: []].append(type.syntax)
       if let previous, let current = table.types[type.id], !previous.hasSameSpread(as: current) {
         ambiguous[type.id] = []
@@ -128,6 +129,14 @@ struct SpreadTable: Sendable {
       ambiguous[id] = declarations[id]
       // Other modules see the error without the candidates.
       table.types[id]?.failures = [DiagnosticMessage.ambiguousUseOf(id.pathDescription).value]
+    }
+    // A nested `@Spread` field uses the type too.
+    for field in nestedFields {
+      if let candidates = ambiguous[field.type] {
+        diagnostics.diagnoseAmbiguousUse(
+          of: field.type.pathDescription, at: field.syntax, candidates: candidates
+        )
+      }
     }
     var diagnosed = Set<TypeID>()
     for type in spreadables {
@@ -268,6 +277,7 @@ struct SpreadTable: Sendable {
     var seen = Set<ImplicitKey>()
     var duplicates: [ImplicitKey] = []
     var unknown: [String] = []
+    var nestedFailures: [String] = []
     var stack: [TypeID] = []
     func visit(_ id: TypeID) -> [String]? {
       if let index = stack.firstIndex(of: id) {
@@ -275,6 +285,11 @@ struct SpreadTable: Sendable {
       }
       guard let entry = types[id] else {
         unknown.append(id.pathDescription)
+        return nil
+      }
+      // An invalid nested type, such as an ambiguous one, fails the spread.
+      if !entry.failures.isEmpty {
+        nestedFailures += entry.failures.filter { !nestedFailures.contains($0) }
         return nil
       }
       unknown.append(contentsOf: entry.unknownNested)
@@ -296,6 +311,9 @@ struct SpreadTable: Sendable {
     }
     if let cycle = visit(id) {
       return .cycle(cycle)
+    }
+    if !nestedFailures.isEmpty {
+      return .failed(nestedFailures)
     }
     return .keys(keys, duplicates: duplicates, unknownNested: unknown)
   }
@@ -423,12 +441,13 @@ struct SpreadTable: Sendable {
     return attributes[..<index].contains { $0.isForeignPropertyWrapper(wrappers) }
   }
 
+  /// Returns the nested `@Spread` fields with their types.
   private mutating func fill<Syntax>(
     _ found: Found<Syntax>,
     wrappers: Set<String>,
     diagnostics: inout Diagnostics<Syntax>
-  ) {
-    var builder = EntryBuilder()
+  ) -> [(type: TypeID, syntax: Syntax)] {
+    var builder = EntryBuilder<Syntax>()
     builder.entry.visibility = found.visibility
     var site = found.site
     site.enclosing = found.id.path
@@ -446,14 +465,16 @@ struct SpreadTable: Sendable {
     if recorded {
       types[found.id] = entry
     }
+    return builder.nestedFields
   }
 
   /// A field under `#if` with an unresolved condition is an error, as an
   /// `@Implicit` declaration there is; its key is still read so the error
   /// does not repeat at spread sites. One key in two clauses is not also
   /// reported as a duplicate.
-  private struct EntryBuilder {
+  private struct EntryBuilder<Syntax> {
     var entry = Entry()
+    var nestedFields: [(type: TypeID, syntax: Syntax)] = []
     var diagnosed = false
     var blocks = 0
     var keyBlocks: [ImplicitKey: Int?] = [:]
@@ -485,7 +506,7 @@ struct SpreadTable: Sendable {
     clause: Clause<Syntax>?,
     site: Site,
     wrappers: Set<String>,
-    into builder: inout EntryBuilder,
+    into builder: inout EntryBuilder<Syntax>,
     diagnostics: inout Diagnostics<Syntax>
   ) {
     for member in members {
@@ -514,7 +535,7 @@ struct SpreadTable: Sendable {
     clause: Clause<Syntax>?,
     site: Site,
     wrappers: Set<String>,
-    into builder: inout EntryBuilder,
+    into builder: inout EntryBuilder<Syntax>,
     diagnostics: inout Diagnostics<Syntax>
   ) {
     let marked = variable.attributes.contains { $0.isGiven || $0.isSpread }
@@ -568,6 +589,7 @@ struct SpreadTable: Sendable {
         if let nested = binding.type?.spreadDeclarationPath(),
            case let .found(nestedID) = resolve(nested, at: site) {
           builder.add(nestedID, block: block)
+          builder.nestedFields.append((nestedID, binding.syntax))
         } else if let written = binding.type {
           builder.entry.unknownNested.append(written.description)
         }

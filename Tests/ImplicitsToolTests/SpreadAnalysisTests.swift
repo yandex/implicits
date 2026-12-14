@@ -491,4 +491,60 @@ struct SpreadAnalysisTests {
     ).map(\.message)
     #expect(messages == ["Ambiguous use of 'Platform'"])
   }
+
+  @Test func `ambiguous spreadable reached through a nested spread`() {
+    let owner = """
+    import Implicits
+
+    public struct IOSOnly {}
+    public struct Flag {}
+
+    #if os(iOS)
+    @Spreadable
+    public struct Platform {
+      @Given public var ios: IOSOnly = IOSOnly()
+    }
+    #else
+    @Spreadable
+    public struct Platform {
+      @Given public var flag: Flag = Flag()
+    }
+    #endif
+
+    @Spreadable
+    public struct AppGraph {
+      @Spread public var platform: Platform
+    }
+
+    private func entry(value: AppGraph) {
+      let scope = ImplicitScope()
+      defer { scope.end() }
+      @Spread var app = value
+    }
+    """
+    let diagnostics = analyzeSources(owner, filename: "app.swift", modulename: "Owner")
+      .map { "\($0.loc.line) \($0.severity.render()): \($0.message)" }
+    #expect(diagnostics.sorted() == [
+      "12 note: Found this candidate",
+      "20 error: Ambiguous use of 'Platform'",
+      "26 error: Ambiguous use of 'Platform'",
+      "7 note: Found this candidate",
+    ])
+
+    let consumer = """
+    import Implicits
+    import Owner
+
+    private func use(value: AppGraph) {
+      let scope = ImplicitScope()
+      defer { scope.end() }
+      @Spread var app = value
+    }
+    """
+    let messages = analyzeSources(
+      consumer, filename: "consumer.swift", modulename: "App",
+      dependencies: [(modulename: "Owner", filename: "app.swift", source: owner)]
+    ).map(\.message)
+    #expect(messages == ["Ambiguous use of 'Platform'"])
+  }
 }
