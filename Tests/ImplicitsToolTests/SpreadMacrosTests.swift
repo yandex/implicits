@@ -180,6 +180,54 @@ struct SpreadMacrosTests {
     )
   }
 
+  @Test func `package type gets a package method`() {
+    expand(
+      """
+      @Spreadable
+      package struct Graph {
+        @Given package var flag: Flag
+      }
+      """,
+      """
+      package struct Graph {
+        package var flag: Flag
+      }
+
+      extension Graph: _ImplicitSpreadable {
+        package func _implicitSpread(_ writer: _ImplicitSpreadWriter) {
+          writer.give(self.flag)
+        }
+      }
+      """
+    )
+  }
+
+  @Test func `type in a public extension gets a public method`() {
+    expand(
+      """
+      public extension Outer {
+        @Spreadable
+        struct AppLevel {
+          @Given var flag: Flag
+        }
+      }
+      """,
+      """
+      public extension Outer {
+        struct AppLevel {
+          var flag: Flag
+        }
+      }
+
+      extension Outer.AppLevel: _ImplicitSpreadable {
+        public func _implicitSpread(_ writer: _ImplicitSpreadWriter) {
+          writer.give(self.flag)
+        }
+      }
+      """
+    )
+  }
+
   @Test func `protocols and actors are not spreadable`() {
     let message =
       "'@Spreadable' applies to a struct, class or enum; protocols and actors are not supported"

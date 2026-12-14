@@ -13,7 +13,7 @@ public struct SpreadableMacro: ExtensionMacro {
     attachedTo declaration: some DeclGroupSyntax,
     providingExtensionsOf type: some TypeSyntaxProtocol,
     conformingTo _: [TypeSyntax],
-    in _: some MacroExpansionContext
+    in context: some MacroExpansionContext
   ) throws -> [ExtensionDeclSyntax] {
     if declaration.is(ProtocolDeclSyntax.self) || declaration.is(ActorDeclSyntax.self) {
       throw SpreadError.unsupportedDeclaration
@@ -31,9 +31,11 @@ public struct SpreadableMacro: ExtensionMacro {
       throw SpreadError.emptySpreadable(type.trimmedDescription)
     }
     let lines = emitted.lines
-    let isPublic = declaration.modifiers.contains {
-      $0.name.tokenKind == .keyword(.public) || $0.name.tokenKind == .keyword(.open)
-    }
+    let access = methodAccess(
+      declaration.modifiers,
+      extensionModifiers: context.lexicalContext.first?
+        .as(ExtensionDeclSyntax.self)?.modifiers
+    )
     let isMainActor = declaration.attributes.contains {
       $0.as(AttributeSyntax.self)?.attributeName.trimmedDescription == "MainActor"
     }
@@ -41,13 +43,34 @@ public struct SpreadableMacro: ExtensionMacro {
     let conformance = isMainActor ? "@MainActor _ImplicitSpreadable" : "_ImplicitSpreadable"
     let ext: DeclSyntax = """
     extension \(type.trimmed): \(raw: conformance) {
-      \(raw: isPublic ? "public " : "")func _implicitSpread(_ writer: _ImplicitSpreadWriter) {
+      \(raw: access)func _implicitSpread(_ writer: _ImplicitSpreadWriter) {
         \(raw: lines.joined(separator: "\n"))
       }
     }
     """
     return [ext.cast(ExtensionDeclSyntax.self)]
   }
+}
+
+/// The witness must be as visible as the type: `public` for a public or open
+/// type, `package` for a package one. A type without its own access level
+/// takes the level of the extension it is declared in.
+private func methodAccess(
+  _ modifiers: DeclModifierListSyntax,
+  extensionModifiers: DeclModifierListSyntax?
+) -> String {
+  func access(_ modifiers: DeclModifierListSyntax) -> String? {
+    for modifier in modifiers {
+      switch modifier.name.tokenKind {
+      case .keyword(.public), .keyword(.open): return "public "
+      case .keyword(.package): return "package "
+      case .keyword(.internal), .keyword(.fileprivate), .keyword(.private): return ""
+      default: continue
+      }
+    }
+    return nil
+  }
+  return access(modifiers) ?? extensionModifiers.flatMap(access) ?? ""
 }
 
 /// `@Given`: a marker read by `@Spreadable`. Rejects placements that the

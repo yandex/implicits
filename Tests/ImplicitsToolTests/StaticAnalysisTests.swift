@@ -155,6 +155,10 @@ struct StaticAnalysisTests {
     verify(file: "spread_user_wrapper.swift")
   }
 
+  @Test func `spread method access level`() {
+    verify(file: "spread_access.swift")
+  }
+
   @Test func `marker order`() {
     verify(file: "spread_order.swift")
   }
