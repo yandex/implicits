@@ -363,7 +363,12 @@ Rules:
 - `@Given` without a key needs an explicit type; with a key, the field type must match the key's value type.
 - `@Given` and member `@Spread` work only in the body of a `@Spreadable` struct, class or enum, not in extensions.
 - `@Given lazy var` is rejected: spread would initialize it at the spread site.
-- `@Given`, `@Spreadable` and `@Spread` must be outermost. A property wrapper — `@Implicit`, or a `@propertyWrapper` type declared in the same module — may not precede them. `@Spread @Implicit` is the one allowed composition: the value is spread and then stored. `@Implicit @Spread` is rejected. `@MainActor` and `@available` are not property wrappers. Any other attribute above `@Implicit` is still rejected.
+- `@Given`, `@Spreadable` and `@Spread` must be outermost. A property wrapper — `@Implicit`, or a `@propertyWrapper`
+  type declared in the same module — may not precede them. `@Spread @Implicit` is the one allowed composition: the
+  value is stored and then spread, so a field with the value's own key overwrites the value. `@Implicit @Spread` is
+  rejected. `@MainActor` and `@available` are not property wrappers. Any other attribute above `@Implicit` is still
+  rejected.
+- A local `@Spread` needs a value: `@Spread var x: T` without one writes nothing, and the analyzer rejects it.
 - Between a spread and an explicit `@Implicit` declaration of the same key, the later one wins; two explicit
   declarations of one key are still an error.
 - A `@MainActor` type gets a main-actor-isolated conformance, so it is spread from the main actor.
