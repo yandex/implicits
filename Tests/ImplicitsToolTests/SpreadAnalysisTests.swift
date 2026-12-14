@@ -42,12 +42,17 @@ struct SpreadAnalysisTests {
     struct Leaf {}
 
     @Spreadable
+    struct Inner {
+      @Given var leaf: Leaf { Leaf() }
+    }
+
+    @Spreadable
     struct Provider {
       @Given var always: Int { 1 }
     #if DEBUG
       @Given var flag: Flag { Flag() }
     #else
-      @Given var leaf: Leaf { Leaf() }
+      @Spread var inner: Inner { Inner() }
     #endif
     }
     """
@@ -55,10 +60,10 @@ struct SpreadAnalysisTests {
       source, filename: "if_config.swift", modulename: "App"
     ).map { "\($0.loc.line) \($0.severity.render()): \($0.message)" }
     #expect(diagnostics.sorted() == [
-      "10 error: Cannot mutate implicit context inside '#if' block with unresolved condition",
-      "12 error: Cannot mutate implicit context inside '#if' block with unresolved condition",
-      "9 note: Unable to resolve condition",
-      "9 note: Unable to resolve condition",
+      "14 note: Unable to resolve condition",
+      "14 note: Unable to resolve condition",
+      "15 error: Cannot mutate implicit context inside '#if' block with unresolved condition",
+      "17 error: Cannot mutate implicit context inside '#if' block with unresolved condition",
     ])
   }
 
@@ -259,6 +264,150 @@ struct SpreadAnalysisTests {
     #expect(diagnostics.sorted() == [
       "12 note: Found this candidate",
       "21 error: Ambiguous use of 'Platform'",
+      "7 note: Found this candidate",
+    ])
+  }
+
+  @Test func `unknown nested spread names that type`() {
+    let source = """
+    import Implicits
+
+    struct NotSpreadable {}
+    struct Flag {}
+
+    @Spreadable
+    struct Provider {
+      @Given var flag: Flag = Flag()
+      @Spread var inner: NotSpreadable
+    }
+
+    private func entry(p: Provider) {
+      let scope = ImplicitScope()
+      defer { scope.end() }
+      @Spread var provider = p
+      @Implicit() var flag: Flag
+    }
+    """
+    let messages = analyzeSources(source, filename: "nested.swift", modulename: "App")
+      .map(\.message)
+    let notSpreadable = "Type 'NotSpreadable' is not '@Spreadable' or has no '@Given' fields"
+    #expect(messages == [notSpreadable, notSpreadable])
+  }
+
+  @Test func `nested spread of a type from another module`() {
+    let leafs = """
+    import Implicits
+
+    public struct LeafFlag {}
+
+    @Spreadable
+    public struct Leaf {
+      @Given public var flag: LeafFlag = LeafFlag()
+    }
+    """
+    func mid(_ written: String) -> String {
+      """
+      import Implicits
+      import Leafs
+
+      @Spreadable
+      public struct Mid {
+        @Spread public var leaf: \(written)
+      }
+      """
+    }
+    let app = """
+    import Implicits
+    import Leafs
+    import Mid
+
+    private func entry(value: Mid) {
+      let scope = ImplicitScope()
+      defer { scope.end() }
+      @Spread var mid = value
+      @Implicit() var flag: LeafFlag
+    }
+    """
+    for written in ["Leaf", "Leafs.Leaf"] {
+      expectNoDiagnostics(analyzeSources(
+        app, filename: "app.swift", modulename: "App",
+        dependencies: [
+          (modulename: "Leafs", filename: "leafs.swift", source: leafs),
+          (modulename: "Mid", filename: "mid.swift", source: mid(written)),
+        ]
+      ))
+    }
+  }
+
+  @Test func `internal nested spreadable of a dependency needs testable import in that file`() {
+    let owner = """
+    import Implicits
+
+    struct Flag {}
+
+    @Spreadable
+    struct Leaf {
+      @Given var flag: Flag = Flag()
+    }
+    """
+    func mid(_ importLine: String) -> String {
+      """
+      import Implicits
+      \(importLine)
+
+      @Spreadable
+      struct Mid {
+        @Spread var leaf: Leaf
+      }
+      """
+    }
+    let interface = analyzeModule([("owner.swift", owner)], modulename: "Owner").publicInterface
+    let notSpreadable = "Type 'Leaf' is not '@Spreadable' or has no '@Given' fields"
+    let cases = [("@testable import Owner", []), ("import Owner", [notSpreadable])]
+    for (importLine, expected) in cases {
+      let messages = analyzeModule(
+        [("mid.swift", mid(importLine))], modulename: "App", dependencies: [interface]
+      ).diagnostics.map(\.message)
+      #expect(messages == expected)
+    }
+  }
+
+  @Test func `ambiguous spreadable reached through a nested spread`() {
+    let source = """
+    import Implicits
+
+    public struct IOSOnly {}
+    public struct Flag {}
+
+    #if os(iOS)
+    @Spreadable
+    public struct Platform {
+      @Given public var ios: IOSOnly = IOSOnly()
+    }
+    #else
+    @Spreadable
+    public struct Platform {
+      @Given public var flag: Flag = Flag()
+    }
+    #endif
+
+    @Spreadable
+    public struct AppProvider {
+      @Spread public var platform: Platform
+    }
+
+    private func entry(value: AppProvider) {
+      let scope = ImplicitScope()
+      defer { scope.end() }
+      @Spread var app = value
+    }
+    """
+    let diagnostics = analyzeSources(source, filename: "app.swift", modulename: "Owner")
+      .map { "\($0.loc.line) \($0.severity.render()): \($0.message)" }
+    #expect(diagnostics.sorted() == [
+      "12 note: Found this candidate",
+      "20 error: Ambiguous use of 'Platform'",
+      "26 error: Ambiguous use of 'Platform'",
       "7 note: Found this candidate",
     ])
   }

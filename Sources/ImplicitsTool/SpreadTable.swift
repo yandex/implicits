@@ -1,9 +1,10 @@
 // Copyright 2026 Yandex LLC. All rights reserved.
 
 /// Keys that a `@Spread` of each `@Spreadable` type writes, read from the
-/// same `@Given` markers that the `@Spreadable` macro expands, including `#if`
-/// clauses. Types are found at top level, in other types, in extensions and
-/// under `#if`.
+/// same markers that the `@Spreadable` macro expands: `@Given` fields of the
+/// type's own body, including `#if` clauses, and nested `@Spread` fields.
+/// Types are found at top level, in other types, in extensions and under
+/// `#if`.
 ///
 /// A type is stored under its module and its declaration path (`Outer.Inner`),
 /// without generic arguments. A spread names a type by the end of that path,
@@ -14,21 +15,38 @@ struct SpreadTable<Syntax> {
     var path: [String]
 
     var qualified: String { ([module] + path).joined(separator: ".") }
+    var pathDescription: String { path.joined(separator: ".") }
+  }
+
+  /// A `@Spread` field: the written type, its declaration path, and the
+  /// modules that the field's file imports with `@testable`.
+  struct Nested {
+    var name: String
+    var path: [String]
+    var syntax: Syntax
+    var testableImports: Set<String>
   }
 
   struct Entry {
     var keys: [ImplicitKey] = []
+    var nested: [Nested] = []
     var visibility: Visibility = .public
     /// An internal type of a dependency: visible only in files that import
     /// its module with `@testable`.
     var isTestableOnly = false
+
+    func hasSameSpread(as other: Entry) -> Bool {
+      Set(keys) == Set(other.keys) && Set(nested.map(\.path)) == Set(other.nested.map(\.path))
+    }
   }
 
   enum Lookup {
-    case keys([ImplicitKey])
     case unknown
-    /// `candidates` are the declarations in this module.
-    case ambiguous(candidates: [Syntax])
+    /// `nested` names the nested type that is ambiguous; `candidates` are
+    /// the declarations in this module.
+    case ambiguous(nested: String?, candidates: [Syntax])
+    case cycle([String])
+    case keys([ImplicitKey], duplicates: [ImplicitKey], unknownNested: [String])
   }
 
   var module: String
@@ -44,8 +62,13 @@ struct SpreadTable<Syntax> {
     diagnostics: inout Diagnostics<Syntax>
   ) -> SpreadTable {
     var found: [Found] = []
-    for entity in files.joined() {
-      collect(entity, module: module, into: &found)
+    for file in files {
+      var fileFound: [Found] = []
+      for entity in file {
+        collect(entity, module: module, into: &fileFound)
+      }
+      let imports = testableImports(of: file)
+      found += fileFound.map { var type = $0; type.testableImports = imports; return type }
     }
     var table = SpreadTable(module: module)
     // Package types are in both lists and need no `@testable import`.
@@ -60,17 +83,22 @@ struct SpreadTable<Syntax> {
       table.types[id] = Entry(keys: spreadable.keys, isTestableOnly: isTestableOnly)
     }
     let wrappers = SyntaxTree<Syntax>.propertyWrapperNames(in: files)
+    let spreadables = found.filter { $0.type.attributes.contains(where: \.isSpreadable) }
     var declarations: [TypeID: [Syntax]] = [:]
-    for type in found where type.type.attributes.contains(where: \.isSpreadable) {
+    for type in spreadables {
       let previous = table.types[type.id]
       table.fill(type, wrappers: wrappers, diagnostics: &diagnostics)
       declarations[type.id, default: []].append(type.syntax)
-      if let previous, Set(previous.keys) != Set(table.types[type.id]?.keys ?? []) {
+      if let previous, let current = table.types[type.id], !previous.hasSameSpread(as: current) {
         table.conflicting[type.id] = []
       }
     }
     for id in table.conflicting.keys {
       table.conflicting[id] = declarations[id]
+    }
+    var diagnosed = Set<TypeID>()
+    for type in spreadables where diagnosed.insert(type.id).inserted {
+      table.diagnoseStructure(type.id, at: type.syntax, diagnostics: &diagnostics)
     }
     return table
   }
@@ -83,7 +111,10 @@ struct SpreadTable<Syntax> {
     types.filter {
       $0.key.module == module && conflicting[$0.key] == nil && isIncluded($0.value.visibility)
     }
-    .map { .init(type: $0.key.qualified, keys: $0.value.keys) }
+    .compactMap { id, _ in
+      guard case let .keys(keys, [], []) = flatten(id) else { return nil }
+      return .init(type: id.qualified, keys: keys)
+    }
     .sorted { $0.type < $1.type }
   }
 
@@ -103,6 +134,20 @@ struct SpreadTable<Syntax> {
 
   /// `testableImports` are the modules of the file with the spread.
   func lookup(_ path: [String], testableImports: Set<String>) -> Lookup {
+    switch resolve(path, testableImports: testableImports) {
+    case let .found(id): flatten(id)
+    case let .ambiguous(candidates): .ambiguous(nested: nil, candidates: candidates)
+    case .unknown: .unknown
+    }
+  }
+
+  private enum Resolution {
+    case found(TypeID)
+    case ambiguous(candidates: [Syntax])
+    case unknown
+  }
+
+  private func resolve(_ path: [String], testableImports: Set<String>) -> Resolution {
     let matches = types.filter { id, entry in
       !path.isEmpty && ([id.module] + id.path).suffix(path.count).elementsEqual(path)
         && (!entry.isTestableOnly || testableImports.contains(id.module))
@@ -114,7 +159,71 @@ struct SpreadTable<Syntax> {
     if let candidates = conflicting[id] {
       return .ambiguous(candidates: candidates)
     }
-    return .keys(types[id]?.keys ?? [])
+    return .found(id)
+  }
+
+  /// Keys of `id` and of its nested `@Spread` fields, depth first.
+  private func flatten(_ id: TypeID) -> Lookup {
+    var keys: [ImplicitKey] = []
+    var seen = Set<ImplicitKey>()
+    var duplicates: [ImplicitKey] = []
+    var unknown: [String] = []
+    var stack: [TypeID] = []
+    func visit(_ id: TypeID) -> Lookup? {
+      if let index = stack.firstIndex(of: id) {
+        return .cycle((stack[index...] + [id]).map(\.pathDescription))
+      }
+      guard let entry = types[id] else { return nil }
+      stack.append(id)
+      defer { stack.removeLast() }
+      for key in entry.keys {
+        if seen.insert(key).inserted {
+          keys.append(key)
+        } else {
+          duplicates.append(key)
+        }
+      }
+      for nested in entry.nested {
+        switch resolve(nested.path, testableImports: nested.testableImports) {
+        case let .found(nestedID):
+          if let failure = visit(nestedID) { return failure }
+        case .ambiguous:
+          return .ambiguous(nested: nested.name, candidates: [])
+        case .unknown:
+          unknown.append(nested.name)
+        }
+      }
+      return nil
+    }
+    return visit(id) ?? .keys(keys, duplicates: duplicates, unknownNested: unknown)
+  }
+
+  /// Reports a duplicate key, a cycle, or a nested type that is unknown or
+  /// ambiguous on the type itself, so the owner module sees it without a
+  /// spread site.
+  private func diagnoseStructure(
+    _ id: TypeID, at syntax: Syntax, diagnostics: inout Diagnostics<Syntax>
+  ) {
+    for nested in types[id]?.nested ?? [] {
+      if case let .ambiguous(candidates) = resolve(
+        nested.path, testableImports: nested.testableImports
+      ) {
+        diagnostics.diagnoseAmbiguousUse(of: nested.name, at: nested.syntax, candidates: candidates)
+      }
+    }
+    switch flatten(id) {
+    case let .cycle(path):
+      diagnostics.diagnose(.cyclicSpread(path), at: syntax)
+    case let .keys(_, duplicates, unknown):
+      for type in unknown {
+        diagnostics.diagnose(.notSpreadable(type), at: syntax)
+      }
+      for key in duplicates {
+        diagnostics.diagnose(.duplicateSpreadKey(id.pathDescription, key), at: syntax)
+      }
+    case .unknown, .ambiguous:
+      break
+    }
   }
 
   /// A type declaration with its effective visibility.
@@ -123,6 +232,7 @@ struct SpreadTable<Syntax> {
     var type: SyntaxTree<Syntax>.TypeDecl
     var syntax: Syntax
     var visibility: Visibility
+    var testableImports: Set<String> = []
   }
 
   private static func collect(
@@ -211,15 +321,17 @@ struct SpreadTable<Syntax> {
   private mutating func fill(
     _ found: Found, wrappers: Set<String>, diagnostics: inout Diagnostics<Syntax>
   ) {
-    var entry = Entry(visibility: found.visibility)
-    var diagnosed = false
-    fill(
-      members: found.type.members, condition: nil, wrappers: wrappers, into: &entry,
-      diagnosed: &diagnosed, diagnostics: &diagnostics
+    var builder = EntryBuilder(
+      entry: Entry(visibility: found.visibility), testableImports: found.testableImports
     )
-    if entry.keys.isEmpty, !diagnosed {
+    fill(
+      members: found.type.members, clause: nil, wrappers: wrappers, into: &builder,
+      diagnostics: &diagnostics
+    )
+    let entry = builder.entry
+    if entry.keys.isEmpty, entry.nested.isEmpty, !builder.diagnosed {
       diagnostics.diagnose(
-        .init(value: "'@Spreadable' type '\(found.type.name)' has no '@Given' fields"),
+        .init(value: "'@Spreadable' type '\(found.type.name)' has no '@Given' or '@Spread' fields"),
         at: found.syntax
       )
     } else {
@@ -227,52 +339,88 @@ struct SpreadTable<Syntax> {
     }
   }
 
-  /// A marker under `#if` with an unresolved `condition` is an error, as an
+  /// One key or nested type in two `#if` clauses of a type is not a
+  /// duplicate: only one clause is compiled.
+  private struct EntryBuilder {
+    var entry: Entry
+    var testableImports: Set<String>
+    var diagnosed = false
+    var clauses = 0
+    var keyClauses: [ImplicitKey: Int?] = [:]
+    var nestedClauses: [[String]: Int?] = [:]
+
+    mutating func add(_ key: ImplicitKey, clause: Int?) {
+      if let previous = keyClauses[key], let previous, let clause, previous != clause { return }
+      keyClauses[key] = clause
+      entry.keys.append(key)
+    }
+
+    mutating func add(_ nested: Nested, clause: Int?) {
+      if let previous = nestedClauses[nested.path], let previous, let clause, previous != clause {
+        return
+      }
+      nestedClauses[nested.path] = clause
+      entry.nested.append(nested)
+    }
+  }
+
+  /// A marker under `#if` with an unresolved condition is an error, as an
   /// `@Implicit` declaration there is; its key is still read so the error
   /// does not repeat at spread sites.
   private func fill(
     members: SyntaxTree<Syntax>.MemberBlock,
-    condition: Syntax?,
+    clause: (number: Int, condition: Syntax)?,
     wrappers: Set<String>,
-    into entry: inout Entry,
-    diagnosed: inout Bool,
+    into builder: inout EntryBuilder,
     diagnostics: inout Diagnostics<Syntax>
   ) {
     for member in members {
       switch member.value {
       case let .declaration(.variable(variable)):
-        guard let given = variable.attributes.first(where: \.isGiven) else { continue }
+        let given = variable.attributes.first(where: \.isGiven)
+        let spreads = variable.attributes.contains(where: \.isSpread)
+        guard given != nil || spreads else { continue }
         for binding in variable.bindings {
-          if let condition {
+          if let clause {
             diagnostics.diagnose(.noMutationInIfConfig, at: binding.syntax)
-            diagnostics.note(.unresolvedIfConfigCondition, at: condition)
+            diagnostics.note(.unresolvedIfConfigCondition, at: clause.condition)
           }
           if variable.attributes.isMarker(\.isGiven, precededByWrapperIn: wrappers) {
             diagnostics.diagnose(.givenMustBeOutermost, at: binding.syntax)
           }
-          let arguments = given.arguments ?? []
-          if arguments.isEmpty {
-            // Without a written type the macro reports the error.
-            if let type = binding.type, !entry.keys.contains(.type(type.description)) {
-              entry.keys.append(.type(type.description))
+          if variable.attributes.isMarker(\.isSpread, precededByWrapperIn: wrappers) {
+            diagnostics.diagnose(.spreadMustBeOutermost, at: binding.syntax)
+          }
+          if let given {
+            let arguments = given.arguments ?? []
+            if arguments.isEmpty {
+              // Without a written type the macro reports the error.
+              if let type = binding.type {
+                builder.add(.type(type.description), clause: clause?.number)
+              }
+            } else if arguments.count == 1, case let .keyed(path) = arguments[0].value.value {
+              builder.add(.keyPath(path.joined(separator: ".")), clause: clause?.number)
+            } else {
+              diagnostics.diagnose(
+                "'@Given' argument must be a key path: '@Given(\\.key)'", at: binding.syntax
+              )
+              builder.diagnosed = true
             }
-          } else if arguments.count == 1, case let .keyed(path) = arguments[0].value.value {
-            let key = ImplicitKey.keyPath(path.joined(separator: "."))
-            if !entry.keys.contains(key) {
-              entry.keys.append(key)
-            }
-          } else {
-            diagnostics.diagnose(
-              "'@Given' argument must be a key path: '@Given(\\.key)'", at: binding.syntax
+          }
+          if spreads, let type = binding.type {
+            let nested = Nested(
+              name: type.description, path: type.componentsWithoutGenerics() ?? [],
+              syntax: binding.syntax, testableImports: builder.testableImports
             )
-            diagnosed = true
+            builder.add(nested, clause: clause?.number)
           }
         }
       case let .ifConfig(ifConfig):
         for (condition, body) in ifConfig.clausesWithConditions(fallback: member.syntax) {
+          builder.clauses += 1
           fill(
-            members: body, condition: condition, wrappers: wrappers, into: &entry,
-            diagnosed: &diagnosed, diagnostics: &diagnostics
+            members: body, clause: (builder.clauses, condition), wrappers: wrappers,
+            into: &builder, diagnostics: &diagnostics
           )
         }
       case .declaration, .initializer:

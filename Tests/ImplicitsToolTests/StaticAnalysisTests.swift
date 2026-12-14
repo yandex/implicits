@@ -230,7 +230,7 @@ struct StaticAnalysisTests {
     let messages = analyzeSources(
       source, filename: "empty.swift", modulename: "App"
     ).map(\.message)
-    #expect(messages == ["'@Spreadable' type 'Empty' has no '@Given' fields"])
+    #expect(messages == ["'@Spreadable' type 'Empty' has no '@Given' or '@Spread' fields"])
   }
 }
 

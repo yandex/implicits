@@ -61,5 +61,6 @@ struct ImplicitsToolMacros: CompilerPlugin {
     WithImplicitsMacro.self,
     SpreadableMacro.self,
     GivenMacro.self,
+    SpreadMemberMacro.self,
   ]
 }

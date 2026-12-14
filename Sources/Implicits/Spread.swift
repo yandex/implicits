@@ -4,7 +4,8 @@
 ///
 /// `@Spread var x = provider` works like the `@Implicit` declarations written
 /// in its place: each given field is read once, in declaration order, and
-/// written under its key.
+/// written under its key. Nested `@Spread` fields of the provider are spread
+/// in place, depth first.
 ///
 /// ```swift
 /// @Spreadable
@@ -31,10 +32,17 @@ public struct Spread<Value: _ImplicitSpreadable> {
 }
 
 /// Generates the conformance that `@Spread` uses: one write per `@Given`
-/// field. Applies to structs, classes and enums; a `@MainActor` type gets a
-/// main-actor-isolated conformance.
+/// field and one nested spread per `@Spread` field. Applies to structs,
+/// classes and enums; a `@MainActor` type gets a main-actor-isolated
+/// conformance.
 @attached(extension, conformances: _ImplicitSpreadable, names: named(_implicitSpread))
 public macro Spreadable() = #externalMacro(module: "ImplicitsMacros", type: "SpreadableMacro")
+
+/// Marks a field of a `@Spreadable` type whose own givens are spread together
+/// with the owner's. On a local variable the same name resolves to the
+/// `Spread` property wrapper.
+@attached(peer)
+public macro Spread() = #externalMacro(module: "ImplicitsMacros", type: "SpreadMemberMacro")
 
 /// Implementation detail of `@Spreadable`; do not conform manually.
 /// Public because the conformance is generated in the owner's module and used
@@ -64,5 +72,10 @@ public struct _ImplicitSpreadWriter {
   @inlinable
   public func give<T>(_ value: T) {
     store[T.self] = value
+  }
+
+  @inlinable
+  public func spread(_ value: some _ImplicitSpreadable) {
+    value._implicitSpread(self)
   }
 }

@@ -637,9 +637,17 @@ extension UnresolvedGraph {
       switch spreadTable.lookup(path, testableImports: testableImports) {
       case .unknown:
         diagnostics.diagnose(.notSpreadable(name), at: sema.syntax)
-      case let .ambiguous(candidates):
-        diagnostics.diagnoseAmbiguousUse(of: name, at: sema.syntax, candidates: candidates)
-      case let .keys(keys):
+      case let .ambiguous(nested, candidates):
+        diagnostics.diagnoseAmbiguousUse(of: nested ?? name, at: sema.syntax, candidates: candidates)
+      case let .cycle(path):
+        diagnostics.diagnose(.cyclicSpread(path), at: sema.syntax)
+      case let .keys(keys, duplicates, unknownNested):
+        for nested in unknownNested {
+          diagnostics.diagnose(.notSpreadable(nested), at: sema.syntax)
+        }
+        for key in duplicates {
+          diagnostics.diagnose(.duplicateSpreadKey(name, key), at: sema.syntax)
+        }
         state.parent = addNode(syntax: sema.syntax, provides: Set(keys), parent: state.parent)
         // A spread only checks that the scope is writable, once per line.
         if let first = keys.first {
@@ -794,8 +802,16 @@ extension DiagnosticMessage {
     "Implicitly overriding existing scope"
   fileprivate static let moreThanOneLocalScope: Self =
     "Multiple local implicit scopes"
-  fileprivate static func notSpreadable(_ type: String) -> Self {
+  static func notSpreadable(_ type: String) -> Self {
     "Type '\(type)' is not '@Spreadable' or has no '@Given' fields"
+  }
+
+  static func cyclicSpread(_ path: [String]) -> Self {
+    "Cyclic spread: \(path.joined(separator: " -> "))"
+  }
+
+  static func duplicateSpreadKey(_ type: String, _ key: ImplicitKey) -> Self {
+    "Spread of '\(type)' provides '\(key.descriptionForDiagnostics)' more than once"
   }
 
   fileprivate static func duplicateImplicit(_ key: ImplicitKey) -> Self {

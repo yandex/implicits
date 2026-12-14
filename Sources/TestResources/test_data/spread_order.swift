@@ -44,3 +44,9 @@ private func spreadBelowWrapper(source: OrderLeaf) {
   @OrderWrapper @Spread var node: OrderLeaf = source
   _ = node
 }
+
+@Spreadable
+struct OrderBadSpread {
+  // expected-error@+1 {{'@Spread' must be outermost}}
+  @OrderWrapper @Spread var wrappedSpread: OrderLeaf = OrderLeaf()
+}

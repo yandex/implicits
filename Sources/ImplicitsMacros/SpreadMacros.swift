@@ -4,9 +4,9 @@ import SwiftSyntax
 import SwiftSyntaxBuilder
 import SwiftSyntaxMacros
 
-/// `@Spreadable`: generates `_ImplicitSpreadable` from the `@Given` fields of
-/// the type. The static analyzer reads the same markers, so both use the rules
-/// checked here.
+/// `@Spreadable`: generates `_ImplicitSpreadable` from the `@Given` and
+/// `@Spread` fields of the type. The static analyzer reads the same markers,
+/// so both use the rules checked here.
 public struct SpreadableMacro: ExtensionMacro {
   public static func expansion(
     of _: AttributeSyntax,
@@ -84,7 +84,24 @@ public struct GivenMacro: PeerMacro {
        variable.modifiers.contains(where: { $0.name.tokenKind == .keyword(.lazy) }) {
       // Spread reads every given field, so it would initialize the field
       // at the spread site.
-      throw SpreadError.givenIsLazy
+      throw SpreadError.lazy(SpreadName.given)
+    }
+    return []
+  }
+}
+
+/// `@Spread` on a member: a marker read by `@Spreadable`. On a local
+/// variable the name resolves to the `Spread` property wrapper instead.
+public struct SpreadMemberMacro: PeerMacro {
+  public static func expansion(
+    of _: AttributeSyntax,
+    providingPeersOf declaration: some DeclSyntaxProtocol,
+    in context: some MacroExpansionContext
+  ) throws -> [DeclSyntax] {
+    try requireSpreadableOwner(context, error: .spreadOutsideSpreadable)
+    if let variable = declaration.as(VariableDeclSyntax.self),
+       variable.modifiers.contains(where: { $0.name.tokenKind == .keyword(.lazy) }) {
+      throw SpreadError.lazy(SpreadName.spread)
     }
     return []
   }
@@ -109,6 +126,7 @@ private func requireSpreadableOwner(
 
 private enum SpreadName {
   static let given = "Given"
+  static let spread = "Spread"
   static let spreadable = "Spreadable"
 }
 
@@ -116,9 +134,12 @@ private enum SpreadError: Error, CustomStringConvertible {
   case unsupportedDeclaration
   case givenNeedsType(String)
   case givenTypeIsGeneric(String)
+  case spreadNeedsType(String)
+  case spreadTypeIsGeneric(String)
   case emptySpreadable(String)
-  case givenIsLazy
+  case lazy(String)
   case givenOutsideSpreadable
+  case spreadOutsideSpreadable
   case markerInExtension
 
   var description: String {
@@ -129,14 +150,20 @@ private enum SpreadError: Error, CustomStringConvertible {
       "'@Given' without a key requires an explicit type: '@Given var \(name): T'"
     case let .givenTypeIsGeneric(name):
       "'@Given' on '\(name)' derives its key from a generic parameter; use a named key: '@Given(\\.key)'"
-    case .givenIsLazy:
-      "'@Given' cannot be applied to a 'lazy' property: spread would initialize it at the spread site"
+    case let .spreadNeedsType(name):
+      "'@Spread' on '\(name)' requires an explicit type: '@Spread var \(name): T'"
+    case let .spreadTypeIsGeneric(name):
+      "'@Spread' on '\(name)' has a generic parameter type; spread a concrete type"
+    case let .lazy(marker):
+      "'@\(marker)' cannot be applied to a 'lazy' property: spread would initialize it at the spread site"
     case .givenOutsideSpreadable:
       "'@Given' works only inside a '@Spreadable' type"
+    case .spreadOutsideSpreadable:
+      "'@Spread' on a property works only inside a '@Spreadable' type; to spread a value into the scope, use '@Spread' on a local variable"
     case .markerInExtension:
-      "'@Given' is not supported in extensions; declare the field in the '@Spreadable' type"
+      "'@Given' and '@Spread' are not supported in extensions; declare the field in the '@Spreadable' type"
     case let .emptySpreadable(name):
-      "'@Spreadable' type '\(name)' has no '@Given' fields"
+      "'@Spreadable' type '\(name)' has no '@Given' or '@Spread' fields"
     }
   }
 }
@@ -178,24 +205,39 @@ private struct EmittedSpread {
   mutating func collect(
     variable: VariableDeclSyntax, genericParameters: Set<String>
   ) throws {
-    let given = variable.attributes.lazy.compactMap { $0.as(AttributeSyntax.self) }
-      .first { $0.attributeName.trimmedDescription == SpreadName.given }
-    guard let given else { return }
+    let attributes = variable.attributes.compactMap { $0.as(AttributeSyntax.self) }
+    let given = attributes.first { $0.attributeName.trimmedDescription == SpreadName.given }
+    let spreads = attributes.contains { $0.attributeName.trimmedDescription == SpreadName.spread }
+    guard given != nil || spreads else { return }
     for binding in variable.bindings {
       guard let id = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text
       else { continue }
       hasMarker = true
-      if case let .argumentList(args) = given.arguments, let key = args.first {
-        lines.append("writer.give(self.\(id), \(key.expression.trimmedDescription))")
-      } else {
-        // A type key is the written type: the analyzer does not infer it.
-        guard let type = binding.typeAnnotation?.type else {
-          throw SpreadError.givenNeedsType(id)
+      let type = binding.typeAnnotation?.type
+      // A getter with both markers must be read once.
+      var source = "self.\(id)"
+      if given != nil, spreads {
+        lines.append("let _implicit_\(id) = self.\(id)")
+        source = "_implicit_\(id)"
+      }
+      if let given {
+        if case let .argumentList(args) = given.arguments, let key = args.first {
+          lines.append("writer.give(\(source), \(key.expression.trimmedDescription))")
+        } else {
+          // A type key is the written type: the analyzer does not infer it.
+          guard let type else { throw SpreadError.givenNeedsType(id) }
+          if type.mentions(genericParameters) {
+            throw SpreadError.givenTypeIsGeneric(id)
+          }
+          lines.append("writer.give(\(source))")
         }
+      }
+      if spreads {
+        guard let type else { throw SpreadError.spreadNeedsType(id) }
         if type.mentions(genericParameters) {
-          throw SpreadError.givenTypeIsGeneric(id)
+          throw SpreadError.spreadTypeIsGeneric(id)
         }
-        lines.append("writer.give(self.\(id))")
+        lines.append("writer.spread(\(source))")
       }
     }
   }

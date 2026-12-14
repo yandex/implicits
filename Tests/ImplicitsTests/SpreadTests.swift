@@ -6,7 +6,7 @@ import Testing
 @Suite(.serialized)
 @MainActor
 struct SpreadTests {
-  @Test func `spread puts given fields, computed ones too, into scope`() {
+  @Test func `spread puts given fields, computed and nested ones into scope`() {
     let scope = ImplicitScope()
     defer { scope.end() }
 
@@ -15,6 +15,7 @@ struct SpreadTests {
     #expect(get(\.id, scope) == 7)
     #expect(get(SpreadFlag.self, scope) == SpreadFlag(on: true))
     #expect(get(SpreadName.self, scope) == SpreadName(value: "n7"))
+    #expect(get(\.launchID, scope) == 70)
   }
 
   @Test func `later write wins between spread and explicit declaration`() {
@@ -40,6 +41,23 @@ struct SpreadTests {
       #expect(get(\.id, scope) == 2)
     }
     #expect(get(\.id, scope) == 1)
+  }
+
+  @Test func `spread member is a plain stored property`() {
+    // No scope here: a property wrapper on the member would write and trap.
+    let owner = SpreadOwner(id: 1)
+    #expect(Mirror(reflecting: owner).children.map(\.label).contains("inner"))
+    let _: SpreadInner = owner.inner
+  }
+
+  @Test func `given and spread on one getter read the value once`() {
+    let scope = ImplicitScope()
+    defer { scope.end() }
+    let parent = SpreadCountedParent()
+    @Spread var owner = parent
+    #expect(get(SpreadCountedChild.self, scope).n == 1)
+    #expect(get(Int.self, scope) == 1)
+    #expect(parent.reads == 1)
   }
 
   @Test func `active conditional branches are spread`() {
@@ -69,14 +87,22 @@ struct SpreadName: Equatable {
 }
 
 @Spreadable
+struct SpreadInner {
+  @Given(\.launchID) var launch: Int
+}
+
+@Spreadable
 final class SpreadOwner {
   @Given(\.id) let id: Int
   @Given var flag: SpreadFlag
+  // `let` member: compiles only while the member `@Spread` is the marker macro.
+  @Spread let inner: SpreadInner
   @Given var name: SpreadName {
     SpreadName(value: "n\(id)")
   }
 
   init(id: Int) {
+    inner = SpreadInner(launch: id * 10)
     flag = SpreadFlag(on: id > 0)
     self.id = id
   }
@@ -103,4 +129,18 @@ struct SpreadConditional {
   #else
   @Given var name: SpreadName = .init(value: "else")
   #endif
+}
+
+@Spreadable
+struct SpreadCountedChild {
+  @Given var n: Int
+}
+
+@Spreadable
+final class SpreadCountedParent {
+  var reads = 0
+  @Given @Spread var child: SpreadCountedChild {
+    reads += 1
+    return SpreadCountedChild(n: reads)
+  }
 }

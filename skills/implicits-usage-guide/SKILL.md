@@ -117,6 +117,7 @@ A provider that gives several fields marks them once; creators spread it in one 
 final class PolicyProvider {
   @Given(\.passmanEnabled) let passmanEnabled: ObservableVariable<Bool>
   @Given let syncSettings: SyncSettings   // type key: explicit type required
+  @Spread let network: NetworkProvider    // nested @Spreadable: its givens too
 }
 
 @Spread var policy = PolicyProvider()     // writes every given into the current scope

@@ -1730,7 +1730,7 @@ extension DiagnosticMessage {
   static let givenMustBeOutermost: Self =
     "'@Given' must be outermost"
 
-  fileprivate static let spreadMustBeOutermost: Self =
+  static let spreadMustBeOutermost: Self =
     "'@Spread' must be outermost"
 
   fileprivate static let spreadWithoutValue: Self =

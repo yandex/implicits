@@ -3,15 +3,45 @@ import Implicits
 struct Flag {}
 
 struct A {}
+struct C {}
+
+@Spreadable
+struct Inner {
+  @Given var c: C = C()
+}
 
 @Spreadable
 struct Provider {
   @Given var a: A = A()
   @Given var flagValue: Flag = Flag()
+  @Spread var inner: Inner = Inner()
+}
+
+// expected-error@+1 {{Spread of 'Dup' provides 'A' more than once}}
+@Spreadable
+struct Dup {
+  @Given var a1: A = A()
+  @Given var a2: A = A()
+}
+
+// expected-error@+1 {{Cyclic spread: Cyc1 -> Cyc2 -> Cyc1}}
+@Spreadable
+final class Cyc1 {
+  @Given var a: A = A()
+  @Spread var other: Cyc2
+  init(o: Cyc2) { other = o }
+}
+
+// expected-error@+1 {{Cyclic spread: Cyc2 -> Cyc1 -> Cyc2}}
+@Spreadable
+final class Cyc2 {
+  @Spread var back: Cyc1
+  init(b: Cyc1) { back = b }
 }
 
 private func consumer(_: ImplicitScope) {
   @Implicit() var a: A
+  @Implicit() var c: C
   @Implicit() var f: Flag
 }
 
@@ -23,7 +53,7 @@ private func ok(provider: Provider) {
 }
 
 private func noSpread(provider: Provider) {
-  // expected-error@+1 {{Unresolved requirements: A, Flag}}
+  // expected-error@+1 {{Unresolved requirements: A, C, Flag}}
   let scope = ImplicitScope()
   defer { scope.end() }
   consumer(scope)
@@ -82,6 +112,20 @@ private func twoSpreads(provider: Provider) {
   @Spread var p1: Provider = provider
   @Spread var p2: Provider = provider
   consumer(scope)
+}
+
+private func dup(d: Dup) {
+  let scope = ImplicitScope()
+  defer { scope.end() }
+  // expected-error@+1 {{Spread of 'Dup' provides 'A' more than once}}
+  @Spread var x: Dup = d
+}
+
+private func cycle(c: Cyc1) {
+  let scope = ImplicitScope()
+  defer { scope.end() }
+  // expected-error@+1 {{Cyclic spread: Cyc1 -> Cyc2 -> Cyc1}}
+  @Spread var x: Cyc1 = c
 }
 
 private func inherited(provider: Provider, _ scope: ImplicitScope) {

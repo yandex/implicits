@@ -336,13 +336,14 @@ field at every creation site, the provider's type marks what it gives, and the c
 final class PolicyProvider {
   @Given(\.passmanEnabled) let passmanEnabled: ObservableVariable<Bool>  // named key
   @Given let syncSettings: SyncSettings                                  // type key
+  @Spread let network: NetworkProvider                                   // its givens too
   let savingHistoryDisabled: ObservableVariable<Bool>                    // not given
 }
 
 func start(_ scope: ImplicitScope) {
   let scope = scope.nested()
   defer { scope.end() }
-  @Spread var policy = PolicyProvider() // passmanEnabled and SyncSettings
+  @Spread var policy = PolicyProvider() // passmanEnabled, SyncSettings, NetworkProvider's givens
   let settings = Settings(scope)        // reads them as before
 }
 ```
@@ -351,7 +352,7 @@ func start(_ scope: ImplicitScope) {
 read once, at that line, and written into the current scope. Rules:
 
 - `@Given` without a key needs an explicit type.
-- `@Given` works only in the body of a `@Spreadable` struct, class or enum, not in extensions.
+- `@Given` and member `@Spread` work only in the body of a `@Spreadable` struct, class or enum, not in extensions.
 - Between a spread and an explicit `@Implicit` declaration of the same key, the later one wins.
 
 ## Build-Time Analysis
