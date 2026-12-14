@@ -99,12 +99,9 @@ private struct UnresolvedGraph<Syntax, File> {
         continue
       }
       guard defs.count == 1 else {
-        diagnostics
-          .diagnose(.ambiguousUseOf(symbol), at: graph[idx].payload)
-        for def in defs {
-          let candidate = graph[def].payload
-          diagnostics.note(.foundCandidate, at: candidate)
-        }
+        diagnostics.diagnoseAmbiguousUse(
+          of: symbol, at: graph[idx].payload, candidates: defs.map { graph[$0].payload }
+        )
         continue
       }
       graph.addEdge(from: idx, to: def)

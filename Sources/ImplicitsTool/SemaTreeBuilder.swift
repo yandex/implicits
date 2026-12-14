@@ -251,6 +251,8 @@ enum SemaTreeBuilder<
           case .protocol, .type:
             context.diagnose(.unsupportedSyntaxInProtocol, at: member.syntax)
           }
+        case let .ifConfig(ifConfig):
+          visit(members: ifConfig.clauses.flatMap(\.body))
         }
       }
     }
@@ -309,6 +311,12 @@ enum SemaTreeBuilder<
           )
         ),
         at: entity.syntax
+      )
+    case let .ifConfig(ifConfig):
+      visit(
+        memberBlockEntities: ifConfig.clauses.flatMap(\.body),
+        isEnclosigTypeFinal: isEnclosigTypeFinal,
+        context: &context // FIXME: [context]
       )
     }
   }
@@ -380,31 +388,15 @@ enum SemaTreeBuilder<
     syntax: Syntax,
     context: inout Context
   ) -> [CodeBlockItem] {
-    var result: [CodeBlockItem] = []
-    var lastConditionSyntax: Syntax?
-
-    for clause in ifConfig.clauses {
-      let conditionSyntax: Syntax
-      switch clause.condition {
-      case let .if(s):
-        lastConditionSyntax = s
-        conditionSyntax = s
-      case let .elif(s):
-        lastConditionSyntax = s
-        conditionSyntax = s
-      case .else:
-        conditionSyntax = lastConditionSyntax ?? syntax
-      }
-
-      let bodyItems = visit(codeBlockEntities: clause.body, context: &context)
-
-      result.append(CodeBlockItem(
+    ifConfig.clausesWithConditions(fallback: syntax).map { condition, body in
+      CodeBlockItem(
         syntax: syntax,
-        node: .unresolvedIfConfigBlock(condition: conditionSyntax, body: bodyItems)
-      ))
+        node: .unresolvedIfConfigBlock(
+          condition: condition,
+          body: visit(codeBlockEntities: body, context: &context)
+        )
+      )
     }
-
-    return result
   }
 
   private static func visit(

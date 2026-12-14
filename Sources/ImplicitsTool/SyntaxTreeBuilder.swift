@@ -64,6 +64,7 @@ private let fileVisitorFactory: @Sendable (CompilationConditionsConfig)
 private let memberBlockVisitorFactory: @Sendable (CompilationConditionsConfig)
   -> SyntaxVisitor<[MemberBlockEntity]> = { ifConfig in
     SyntaxVisitor<[MemberBlockEntity]>(
+      visitIfConfigDecl: visitSyntax(MemberBlockIfConfigWitness.self, MemberBlockStatement.ifConfig),
       visitClassDecl: visitSyntax(MemberBlockStatement.declaration),
       visitStructDecl: visitSyntax(MemberBlockStatement.declaration),
       visitEnumDecl: visitSyntax(MemberBlockStatement.declaration),
@@ -244,6 +245,14 @@ private enum TopLevelIfConfigWitness: SyntaxDescriptionWitness {
   }
 }
 
+private enum MemberBlockIfConfigWitness: SyntaxDescriptionWitness {
+  static func syntaxDescription(
+    of syntax: IfConfigDeclSyntax, context: Context
+  ) -> SXT.IfConfig<MemberBlockEntity> {
+    .init(clauses: syntax.clauses.map { $0.memberBlockClause(context: context) })
+  }
+}
+
 private enum CodeBlockIfConfigWitness: SyntaxDescriptionWitness {
   static func syntaxDescription(
     of syntax: IfConfigDeclSyntax, context: Context
@@ -273,6 +282,17 @@ extension IfConfigClauseSyntax {
       body: elements.map {
         context.fileVisitor().walk(initial: ([], context), syntax: $0).sxt
       } ?? []
+    )
+  }
+
+  fileprivate func memberBlockClause(
+    context: Context
+  ) -> SXT.IfConfig<MemberBlockEntity>.Clause {
+    .init(
+      condition: parsedCondition(),
+      body: bodyElements.flatMap {
+        context.memberBlockVisitor().walk(initial: ([], context), syntax: $0).sxt
+      }
     )
   }
 

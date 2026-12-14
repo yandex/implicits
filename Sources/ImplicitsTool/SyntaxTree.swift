@@ -29,10 +29,12 @@ public enum SyntaxTree<Syntax> {
 
   /// Enum defining kinds of declarations that can be part of a type's
   /// member definitions, including type declarations, variable declarations,
-  /// function declarations, initializer declarations, and other nested member blocks.
+  /// function declarations, initializer declarations, and `#if` blocks whose
+  /// condition is not resolved.
   public enum MemberBlockStatement {
     case declaration(Declaration)
     case initializer(InitializerDecl)
+    case ifConfig(IfConfig<MemberBlockEntity>)
   }
 
   /// Enum defining kinds of entities that can exist within a code block,
@@ -477,7 +479,7 @@ extension SyntaxTree.MemberBlockStatement {
   var isInitializer: Bool {
     switch self {
     case .initializer: true
-    case .declaration: false
+    case .declaration, .ifConfig: false
     }
   }
 }
@@ -586,6 +588,23 @@ extension SyntaxTree.IfConfig {
   }
 }
 
+extension SyntaxTree.IfConfig {
+  /// Each clause with the condition it depends on: an `#else` clause depends
+  /// on the last written condition, or on `fallback` if there is none.
+  func clausesWithConditions(fallback: Syntax) -> [(condition: Syntax, body: [Body])] {
+    var lastCondition: Syntax?
+    return clauses.map { clause in
+      switch clause.condition {
+      case let .if(condition), let .elif(condition):
+        lastCondition = condition
+        return (condition, clause.body)
+      case .else:
+        return (lastCondition ?? fallback, clause.body)
+      }
+    }
+  }
+}
+
 extension SyntaxTree.IfConfig.Clause {
   func mapSyntax<S, NewBody>(
     _ t: (Syntax) -> S,
@@ -617,6 +636,8 @@ extension SyntaxTree.MemberBlockStatement {
       .declaration(v.mapSyntax(t))
     case let .initializer(v):
       .initializer(v.mapSyntax(t))
+    case let .ifConfig(v):
+      .ifConfig(v.mapSyntax(t, bodyTransform: { $0.map(t, ST.MemberBlockStatement.mapSyntax) }))
     }
   }
 }
