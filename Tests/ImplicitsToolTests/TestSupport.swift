@@ -159,7 +159,8 @@ func verify(
 
 /// Analyzes source strings the way `verify` analyzes fixtures, including the
 /// module-interface round trip. Used when two modules must declare the same
-/// type name, which the shared compilation target cannot.
+/// type name, which the shared compilation target cannot. Each dependency
+/// sees the interfaces of the dependencies listed before it.
 func analyzeSources(
   _ source: String,
   filename: String,
@@ -167,13 +168,26 @@ func analyzeSources(
   dependencies: [(modulename: String, filename: String, source: String)] = [],
   sourceLocation: Testing.SourceLocation = #_sourceLocation
 ) -> [Diagnostic] {
+  analyzeModule(
+    [(filename, source)],
+    modulename: modulename,
+    dependencies: dependencies.map { ($0.modulename, [($0.filename, $0.source)]) },
+    sourceLocation: sourceLocation
+  ).diagnostics
+}
+
+func analyzeModule(
+  _ files: [(filename: String, source: String)],
+  modulename: String,
+  dependencies: [(modulename: String, files: [(filename: String, source: String)])] = [],
+  sourceLocation: Testing.SourceLocation = #_sourceLocation
+) -> StaticAnalysis.Result {
   var interfaces = [ImplicitModuleInterface]()
   for dependency in dependencies {
     let interface = runAnalysis(
-      source: dependency.source,
-      filename: dependency.filename,
+      files: dependency.files,
       modulename: dependency.modulename,
-      dependencies: []
+      dependencies: interfaces
     ).publicInterface
     do {
       let bytes = try interface.testSerialize()
@@ -182,22 +196,27 @@ func analyzeSources(
       Issue.record("Serialization failed: \(error)", sourceLocation: sourceLocation)
     }
   }
-  return runAnalysis(
-    source: source,
-    filename: filename,
-    modulename: modulename,
-    dependencies: interfaces
-  ).diagnostics
+  return runAnalysis(files: files, modulename: modulename, dependencies: interfaces)
+}
+
+func expectNoDiagnostics(
+  _ diagnostics: [Diagnostic],
+  sourceLocation: Testing.SourceLocation = #_sourceLocation
+) {
+  #expect(
+    diagnostics.isEmpty,
+    "got:\n\(diagnostics.map { $0.swiftcLikeRender() }.joined(separator: "\n"))",
+    sourceLocation: sourceLocation
+  )
 }
 
 private func runAnalysis(
-  source: String,
-  filename: String,
+  files: [(filename: String, source: String)],
   modulename: String,
   dependencies: [ImplicitModuleInterface]
 ) -> StaticAnalysis.Result {
   StaticAnalysis.run(
-    files: [.init(ast: Parser.parse(source: source), filename: filename)],
+    files: files.map { .init(ast: Parser.parse(source: $0.source), filename: $0.filename) },
     modulename: modulename,
     dependencies: dependencies,
     config: .init(traceUnresolved: false)

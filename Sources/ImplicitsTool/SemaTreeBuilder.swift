@@ -729,12 +729,17 @@ enum SemaTreeBuilder<
       // Same inference as `@Implicit`: written type, `T(...)`, a typed local,
       // parameter or `self.member`; anything else asks for an explicit type.
       // Generic arguments are not part of the spread declaration.
-      if let type = binding.type {
+      let enclosing = context.currentNamespaceStack
+      if binding.initializer == nil {
+        // Without a value the wrapper is never initialized and writes nothing.
+        context.diagnose(.spreadWithoutValue, at: syntax)
+      } else if let type = binding.type {
         nestedNodes.append(.init(
           syntax: syntax,
           node: .spread(
             name: type.description,
-            components: type.spreadDeclarationPath() ?? []
+            components: type.spreadDeclarationPath() ?? [],
+            enclosing: enclosing, file: context.file
           )
         ))
       } else if let initializer = binding.initializer,
@@ -743,7 +748,8 @@ enum SemaTreeBuilder<
           syntax: syntax,
           node: .spread(
             name: type.description,
-            components: type.namespace.value?.value ?? []
+            components: type.namespace.value?.value ?? [],
+            enclosing: enclosing, file: context.file
           )
         ))
       }
@@ -1777,6 +1783,9 @@ extension DiagnosticMessage {
 
   fileprivate static let spreadMustBeOutermost: Self =
     .init(value: SpreadTable.mustBeOutermostMessage(ImplicitKeyword.Annotation.spread))
+
+  fileprivate static let spreadWithoutValue: Self =
+    "'@Spread' variable must have an initial value"
 
   fileprivate static let givenMustBeOutermost: Self =
     .init(value: SpreadTable.mustBeOutermostMessage(ImplicitKeyword.Annotation.given))

@@ -91,17 +91,16 @@ public enum StaticAnalysis {
       diagnostics: &diagnostics
     )
 
-    let localSpreadTable = SpreadTable.build(
-      syntaxTrees.map(\.content),
+    let spreadTable = SpreadTable.build(
+      syntaxTrees,
       module: modulename,
+      dependencies: dependencies.flatMap(\.spreadables),
       diagnostics: &diagnostics
     )
-    var spreadTable = localSpreadTable
-    spreadTable.merge(dependencies.flatMap(\.spreadables))
 
     let reqGraph = buildRequirementsGraph(
       sema: zip(syntaxTrees, semaTrees).map { file, sema in
-        (file: file, sema: sema, spreadImports: spreadImports(of: file.content))
+        (file: file, sema: sema, spreadImports: SpreadTable.imports(of: file.content))
       },
       diagnostics: &diagnostics,
       dependencies: dependencies.flatMap { $0.symbols.map { symbol in
@@ -167,7 +166,7 @@ public enum StaticAnalysis {
         .filter { $0.visibility.moreOrEqualVisible(than: .package) }
         .map { .init(name: $0.name, type: $0.type) },
       reexportedModules: reexportedModules.map(\.moduleName),
-      spreadables: spreadTable.exported(localSpreadTable.types.keys)
+      spreadables: spreadTable.exported()
     )
 
     return Result(
@@ -175,15 +174,6 @@ public enum StaticAnalysis {
       supportFile: supportFile,
       publicInterface: publicInterface
     )
-  }
-}
-
-private func spreadImports<S>(
-  of content: [SyntaxTree<S>.TopLevelEntity]
-) -> [SpreadTable.Import] {
-  content.compactMap { entity in
-    guard case let .import(decl) = entity.value else { return nil }
-    return .init(module: decl.moduleName, path: decl.path)
   }
 }
 

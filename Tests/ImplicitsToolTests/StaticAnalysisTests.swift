@@ -371,20 +371,20 @@ struct StaticAnalysisTests {
     import Implicits
     import Owner
 
-    private func entry() {
+    private func entry(value: Owner.DupAcross) {
       let scope = ImplicitScope()
       defer { scope.end() }
-      @Spread var g: Owner.DupAcross
+      @Spread var g: Owner.DupAcross = value
     }
     """
     let cycle = """
     import Implicits
     import Owner
 
-    private func entry() {
+    private func entry(value: Owner.CycA) {
       let scope = ImplicitScope()
       defer { scope.end() }
-      @Spread var g: Owner.CycA
+      @Spread var g: Owner.CycA = value
     }
     """
     let owners = [(modulename: "Owner", filename: "owner.swift", source: owner)]
@@ -402,17 +402,6 @@ struct StaticAnalysisTests {
     #expect(cycleMessages.contains("Cyclic spread: CycA -> CycB -> CycA"))
     #expect(!cycleMessages.contains { $0.contains("not '@Spreadable'") })
   }
-}
-
-private func expectNoDiagnostics(
-  _ diagnostics: [Diagnostic],
-  sourceLocation: Testing.SourceLocation = #_sourceLocation
-) {
-  #expect(
-    diagnostics.isEmpty,
-    "got:\n\(diagnostics.map { $0.swiftcLikeRender() }.joined(separator: "\n"))",
-    sourceLocation: sourceLocation
-  )
 }
 
 private let anotherModule = (modulename: "AnotherModule", files: ["another_module.swift"])

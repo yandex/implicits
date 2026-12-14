@@ -638,8 +638,9 @@ extension UnresolvedGraph {
         )
         state.implicitSet(implicit.key, into: &diagnostics, at: sema.syntax)
       }
-    case let .spread(name: name, components: components):
-      switch spreadTable.resolve(components, imports: spreadImports) {
+    case let .spread(name: name, components: components, enclosing: enclosing, file: file):
+      let site = SpreadTable.Site(enclosing: enclosing, file: file, imports: spreadImports)
+      switch spreadTable.resolve(components, at: site) {
       case .unknown:
         diagnostics.diagnose(.notSpreadable(name), at: sema.syntax)
       case let .ambiguous(candidates):
@@ -669,8 +670,9 @@ extension UnresolvedGraph {
             provides: Set(keys),
             parent: state.parent
           )
-          for k in keys {
-            state.implicitSet(k, fromSpread: true, into: &diagnostics, at: sema.syntax)
+          // A spread only checks that the scope is writable, once per line.
+          if let first = keys.first {
+            state.implicitSet(first, fromSpread: true, into: &diagnostics, at: sema.syntax)
           }
         }
       }

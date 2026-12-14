@@ -43,11 +43,16 @@ public struct ImplicitModuleInterface: Equatable, Sendable {
     /// `keys` is the flattened spread. Appended so older readers are not
     /// required; this format is still unreleased.
     public var failures: [String]
+    /// Internal type: visible only through `@testable import`.
+    public var testable: Bool
 
-    public init(type: String, keys: [ImplicitKey], failures: [String] = []) {
+    public init(
+      type: String, keys: [ImplicitKey], failures: [String] = [], testable: Bool = false
+    ) {
       self.type = type
       self.keys = keys
       self.failures = failures
+      self.testable = testable
     }
   }
 
@@ -103,7 +108,8 @@ extension ImplicitModuleInterface.Spreadable: Serializable {
     try self.init(
       type: String(from: &stream),
       keys: .init(from: &stream),
-      failures: .init(from: &stream)
+      failures: .init(from: &stream),
+      testable: .init(from: &stream)
     )
   }
 
@@ -113,6 +119,7 @@ extension ImplicitModuleInterface.Spreadable: Serializable {
     try type.serialize(to: &buffer)
     try keys.serialize(to: &buffer)
     try failures.serialize(to: &buffer)
+    try testable.serialize(to: &buffer)
   }
 }
 
