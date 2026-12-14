@@ -127,6 +127,10 @@ struct StaticAnalysisTests {
     verify(file: "graph_trace.swift", traceUnresolved: true)
   }
 
+  @Test func `local given`() {
+    verify(file: "given.swift")
+  }
+
   @Test func `member under a false if config is dropped`() {
     let source = """
     import Implicits
