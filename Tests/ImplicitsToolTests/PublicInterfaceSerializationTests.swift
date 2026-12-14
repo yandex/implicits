@@ -22,7 +22,9 @@ struct PublicInterfaceSerializationTests {
     check(ImplicitModuleInterface(
       module: "EmptyModule", symbols: [], testableSymbols: [],
       definedKeypathKeys: [],
-      reexportedModules: []
+      reexportedModules: [],
+      spreadables: [],
+      testableSpreadables: []
     ))
   }
 
@@ -43,7 +45,13 @@ private let interface = ImplicitModuleInterface(
   definedKeypathKeys: [
     .init(name: "myType", type: "MyType"),
   ],
-  reexportedModules: ["Base"]
+  reexportedModules: ["Base"],
+  spreadables: [
+    .init(type: "TestModule.Provider", keys: [.init(kind: .type, name: "Flag")]),
+  ],
+  testableSpreadables: [
+    .init(type: "TestModule.InternalProvider", keys: [.init(kind: .keyPath, name: "flag")]),
+  ]
 )
 
 private let interface2 = ImplicitModuleInterface(
@@ -68,7 +76,9 @@ private let interface2 = ImplicitModuleInterface(
     .init(name: "isLoggedIn", type: "Variable<Bool>"),
     .init(name: "urlOpener", type: "(URL) -> Void"),
   ],
-  reexportedModules: []
+  reexportedModules: [],
+  spreadables: [],
+  testableSpreadables: []
 )
 
 private let fooType: TypeInfo = .init(

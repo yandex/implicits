@@ -59,5 +59,7 @@ struct ImplicitsToolMacros: CompilerPlugin {
   let providingMacros: [Macro.Type] = [
     ImplicitMacro.self,
     WithImplicitsMacro.self,
+    SpreadableMacro.self,
+    GivenMacro.self,
   ]
 }

@@ -13,6 +13,14 @@ extension SyntaxTree.Attribute {
     simpleIdentifier == ImplicitKeyword.Annotation.given
   }
 
+  var isSpreadable: Bool {
+    simpleIdentifier == ImplicitKeyword.Annotation.spreadable
+  }
+
+  var isSpread: Bool {
+    simpleIdentifier == ImplicitKeyword.Annotation.spread
+  }
+
   var isImplicitSpi: Bool {
     guard
       simpleIdentifier == ImplicitKeyword.SwiftAttribute.spi,
@@ -40,6 +48,14 @@ extension SyntaxTree.Attribute {
       args.first?.value.value.simpleIdentifier().map(SupportFile.ImportAttribute.spi)
     default: nil
     }
+  }
+}
+
+extension SyntaxTree.ImportDecl {
+  /// `@testable import`: the module's testable symbols and spreadables are
+  /// visible in this file.
+  var isTestable: Bool {
+    attributes.contains(where: \.isTestable)
   }
 }
 

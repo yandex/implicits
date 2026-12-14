@@ -1,11 +1,12 @@
 // Copyright 2024 Yandex LLC. All rights reserved.
 
 func buildRequirementsGraph<Syntax, File>(
-  sema: [(File, [SemaTree<Syntax>.TopLevel])],
+  sema: [(File, [SemaTree<Syntax>.TopLevel], testableImports: Set<String>)],
   diagnostics: inout Diagnostics<Syntax>,
-  dependencies: [(symbol: SymbolInfo<Syntax>, reqs: [ImplicitKey]?)]
+  dependencies: [(symbol: SymbolInfo<Syntax>, reqs: [ImplicitKey]?)],
+  spreadTable: SpreadTable<Syntax>
 ) -> RequirementsGraph<Syntax, File> {
-  var unresolved = UnresolvedGraph<Syntax, File>()
+  var unresolved = UnresolvedGraph<Syntax, File>(spreadTable: spreadTable)
   for dep in dependencies {
     guard let reqs = dep.reqs else { continue }
     _ = unresolved.addNode(
@@ -16,6 +17,7 @@ func buildRequirementsGraph<Syntax, File>(
     )
   }
   for topLevel in sema {
+    unresolved.testableImports = topLevel.testableImports
     unresolved.traverse(file: topLevel.0, sema: topLevel.1)
   }
   unresolved.resolve()
@@ -41,6 +43,9 @@ private struct UnresolvedGraph<Syntax, File> {
   var bags = [(SMT.ImplicitBag, Idx, File)]()
   var namedImplicitsWrappers = [ReqGraph.WrapperInfo<Idx>]()
   var seenWrapperNames = [String: Syntax?]() // nil = already reported duplicate
+  let spreadTable: SpreadTable<Syntax>
+  /// Modules that the file being traversed imports with `@testable`.
+  var testableImports: Set<String> = []
   var diagnostics = Diagnostics()
   var publicInterface = [(Idx, SymbolInfo<Syntax>)]()
   var testableInterface = [(Idx, SymbolInfo<Syntax>)]()
@@ -63,7 +68,9 @@ private struct UnresolvedGraph<Syntax, File> {
     )
   }
 
-  init() {}
+  init(spreadTable: SpreadTable<Syntax>) {
+    self.spreadTable = spreadTable
+  }
 
   mutating func addNode(
     syntax: Syntax,
@@ -314,7 +321,9 @@ extension UnresolvedGraph {
     struct LocalScope {
       var declaredAt: Syntax
       var endedAt: Syntax?
-      var providedKeys: [ImplicitKey: Syntax] = [:]
+      /// Last explicit declaration of a key in this scope. Spreads may
+      /// overwrite any key; only repeated explicit declarations conflict.
+      var explicitKeys: [ImplicitKey: Syntax] = [:]
     }
 
     enum Scope {
@@ -443,8 +452,12 @@ extension UnresolvedGraph {
       }
     }
 
+    /// Later writes win: a spread may overwrite an explicit declaration and
+    /// vice versa, two spreads may share keys. Two explicit declarations of
+    /// one key in a scope remain an error.
     mutating func implicitSet(
       _ key: ImplicitKey,
+      fromSpread: Bool = false,
       into diagnostics: inout Diagnostics,
       at syntax: Syntax
     ) {
@@ -452,11 +465,12 @@ extension UnresolvedGraph {
       case .inherited, .none:
         diagnostics.diagnose(.noWritableScope, at: syntax)
       case var .local(local):
-        if let previous = local.providedKeys[key] {
+        guard !fromSpread else { break }
+        if let previous = local.explicitKeys[key] {
           diagnostics.diagnose(.duplicateImplicit(key), at: syntax)
           diagnostics.note(.previousImplicitDeclaration, at: previous)
         } else {
-          local.providedKeys[key] = syntax
+          local.explicitKeys[key] = syntax
           scope = .local(local)
         }
       }
@@ -619,6 +633,19 @@ extension UnresolvedGraph {
         )
         state.implicitSet(implicit.key, into: &diagnostics, at: sema.syntax)
       }
+    case let .spread(name: name, path: path):
+      switch spreadTable.lookup(path, testableImports: testableImports) {
+      case .unknown:
+        diagnostics.diagnose(.notSpreadable(name), at: sema.syntax)
+      case let .ambiguous(candidates):
+        diagnostics.diagnoseAmbiguousUse(of: name, at: sema.syntax, candidates: candidates)
+      case let .keys(keys):
+        state.parent = addNode(syntax: sema.syntax, provides: Set(keys), parent: state.parent)
+        // A spread only checks that the scope is writable, once per line.
+        if let first = keys.first {
+          state.implicitSet(first, fromSpread: true, into: &diagnostics, at: sema.syntax)
+        }
+      }
     case let .implicitMap(from: from, to: to):
       state.parent = addNode(
         syntax: sema.syntax,
@@ -709,7 +736,7 @@ extension UnresolvedGraph {
       case let .deferStatement(block):
         block.forEach(checkNoImplicitStatements)
       case .implicit, .implicitMap, .implicitScopeBegin, .functionCall, .withScope,
-           .withNamedImplicits:
+           .withNamedImplicits, .spread:
         diagnostics.diagnose(
           .unexpectedStatementInDefer,
           at: node.syntax
@@ -767,6 +794,10 @@ extension DiagnosticMessage {
     "Implicitly overriding existing scope"
   fileprivate static let moreThanOneLocalScope: Self =
     "Multiple local implicit scopes"
+  fileprivate static func notSpreadable(_ type: String) -> Self {
+    "Type '\(type)' is not '@Spreadable' or has no '@Given' fields"
+  }
+
   fileprivate static func duplicateImplicit(_ key: ImplicitKey) -> Self {
     "Redeclaring implicit '\(key.descriptionForDiagnostics)' in the same scope"
   }
@@ -814,10 +845,6 @@ extension DiagnosticMessage {
     "Type with '@Implicit' stored properties or stored implicits bag must have an initializer with 'scope' argument"
 
   // Unresolved #if blocks
-  fileprivate static let unresolvedIfConfigCondition: Self =
-    "Unable to resolve condition"
-  fileprivate static let noMutationInIfConfig: Self =
-    "Cannot mutate implicit context inside '#if' block with unresolved condition"
   fileprivate static let noScopeInIfConfig: Self =
     "Cannot create implicit scope inside '#if' block with unresolved condition"
 }

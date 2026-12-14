@@ -34,17 +34,37 @@ public struct ImplicitModuleInterface: Equatable, Sendable {
   /// Modules reexported by this module
   public var reexportedModules: [String]
 
+  /// A `@Spreadable` type of the module and the keys its spread writes.
+  public struct Spreadable: Equatable, Sendable {
+    public var type: String
+    public var keys: [ImplicitKey]
+
+    public init(type: String, keys: [ImplicitKey]) {
+      self.type = type
+      self.keys = keys
+    }
+  }
+
+  /// Externally visible spreadable types.
+  public var spreadables: [Spreadable]
+  /// Spreadable types that are only visible when `@testable import` is used
+  public var testableSpreadables: [Spreadable]
+
   public init(
     module: String, symbols: [Symbol],
     testableSymbols: [Symbol],
     definedKeypathKeys: [DefinedKey],
-    reexportedModules: [String]
+    reexportedModules: [String],
+    spreadables: [Spreadable],
+    testableSpreadables: [Spreadable]
   ) {
     self.module = module
     self.symbols = symbols
     self.testableSymbols = testableSymbols
     self.definedKeypathKeys = definedKeypathKeys
     self.reexportedModules = reexportedModules
+    self.spreadables = spreadables
+    self.testableSpreadables = testableSpreadables
   }
 }
 
@@ -57,7 +77,9 @@ extension ImplicitModuleInterface: Serializable {
       symbols: .init(from: &stream),
       testableSymbols: .init(from: &stream),
       definedKeypathKeys: .init(from: &stream),
-      reexportedModules: .init(from: &stream)
+      reexportedModules: .init(from: &stream),
+      spreadables: .init(from: &stream),
+      testableSpreadables: .init(from: &stream)
     )
   }
 
@@ -69,6 +91,23 @@ extension ImplicitModuleInterface: Serializable {
     try testableSymbols.serialize(to: &buffer)
     try definedKeypathKeys.serialize(to: &buffer)
     try reexportedModules.serialize(to: &buffer)
+    try spreadables.serialize(to: &buffer)
+    try testableSpreadables.serialize(to: &buffer)
+  }
+}
+
+extension ImplicitModuleInterface.Spreadable: Serializable {
+  public init(
+    from stream: inout some InputByteStream
+  ) throws(SerializationError) {
+    try self.init(type: String(from: &stream), keys: .init(from: &stream))
+  }
+
+  public func serialize(
+    to buffer: inout some OutputByteStream
+  ) throws(SerializationError) {
+    try type.serialize(to: &buffer)
+    try keys.serialize(to: &buffer)
   }
 }
 

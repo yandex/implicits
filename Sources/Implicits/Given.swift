@@ -22,3 +22,14 @@ public struct Given<Key: ImplicitKeyType> {
     self.wrappedValue = wrappedValue
   }
 }
+
+/// Marks a field of a `@Spreadable` type to be put into scope under the key of
+/// its type. The field needs an explicit type annotation. On a local variable
+/// the same name resolves to the `Given` property wrapper.
+@attached(peer)
+public macro Given() = #externalMacro(module: "ImplicitsMacros", type: "GivenMacro")
+
+/// Marks a field of a `@Spreadable` type to be put into scope under `key`.
+@attached(peer)
+public macro Given<Key: ImplicitKeyType>(_ key: KeySpecifier<Key>) =
+  #externalMacro(module: "ImplicitsMacros", type: "GivenMacro")

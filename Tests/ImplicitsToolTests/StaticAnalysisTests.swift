@@ -131,6 +131,33 @@ struct StaticAnalysisTests {
     verify(file: "given.swift")
   }
 
+  @Test func spread() {
+    verify(file: "spread.swift")
+  }
+
+  @Test func `spread across modules`() {
+    verify(
+      files: ["spread_cross_module.swift"],
+      dependencies: [(modulename: "SpreadOwner", files: ["spread_owner_module.swift"])]
+    )
+  }
+
+  @Test func `spread type identity`() {
+    verify(file: "spread_identity.swift")
+  }
+
+  @Test func `unsupported given argument`() {
+    verify(file: "spread_given_argument.swift")
+  }
+
+  @Test func `spread method access level`() {
+    verify(file: "spread_access.swift")
+  }
+
+  @Test func `marker order`() {
+    verify(file: "spread_order.swift")
+  }
+
   @Test func `member under a false if config is dropped`() {
     let source = """
     import Implicits
@@ -155,6 +182,55 @@ struct StaticAnalysisTests {
     }
     #expect(names([]) == ["always"])
     #expect(names(["FLAG"]) == ["always", "flagOnly"])
+  }
+
+  @Test func `same spread type name in two modules is ambiguous`() {
+    func owner(_ value: String) -> String {
+      """
+      import Implicits
+
+      public struct \(value) {}
+
+      @Spreadable
+      public struct Provider {
+        @Given public var value: \(value) = \(value)()
+      }
+      """
+    }
+    let app = """
+    import Implicits
+    import OwnerA
+    import OwnerB
+
+    private func use(p: Provider) {
+      let scope = ImplicitScope()
+      defer { scope.end() }
+      @Spread var provider = p
+      @Implicit() var value: OwnerBValue
+    }
+    """
+    let messages = analyzeSources(
+      app, filename: "app.swift", modulename: "App",
+      dependencies: [
+        (modulename: "OwnerA", filename: "a.swift", source: owner("OwnerAValue")),
+        (modulename: "OwnerB", filename: "b.swift", source: owner("OwnerBValue")),
+      ]
+    ).map(\.message)
+    #expect(Set(messages) == [
+      "Ambiguous use of 'Provider'", "Unresolved requirement: OwnerBValue",
+    ])
+  }
+
+  @Test func `empty spreadable is rejected by the analyzer`() {
+    let source = """
+    import Implicits
+    @Spreadable
+    struct Empty {}
+    """
+    let messages = analyzeSources(
+      source, filename: "empty.swift", modulename: "App"
+    ).map(\.message)
+    #expect(messages == ["'@Spreadable' type 'Empty' has no '@Given' fields"])
   }
 }
 

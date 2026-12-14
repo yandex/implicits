@@ -81,7 +81,7 @@ extension SemaTreeBuilder {
           Result(symbols: (
             dep.symbols + dep.reexports.flatMap {
               dependencies[$0]?.symbols ?? []
-            } + (decl.attributes.contains(where: \.isTestable) ? dep.testableSymbols : [])
+            } + (decl.isTestable ? dep.testableSymbols : [])
           ).map { ($0, .public) })
         } else {
           Result()
