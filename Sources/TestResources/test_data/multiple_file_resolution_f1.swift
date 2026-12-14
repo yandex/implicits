@@ -18,6 +18,15 @@ private func entry2() {
   Int.publicPrivateFunc(a: absurdConstructor(), scope)
 }
 
+private func entry3() {
+  let scope = ImplicitScope()
+  defer { scope.end() }
+
+  // expected-error@+2 {{Unresolved symbol 'TupleMembers()'}}
+  @Implicit
+  var t = TupleMembers()
+}
+
 struct File1 {}
 struct File2 {}
 
