@@ -61,7 +61,7 @@ enum SemaTreeBuilder<
     context.failedInitializers = .init(scouting.failedInitializers) { $0 + $1 }
     let semas = module.map { entities in
       build(
-        file: entities.name, entities: entities.content,
+        entities: entities.content,
         context: &context[file: entities.content, name: entities.name]
       )
     }
@@ -71,17 +71,10 @@ enum SemaTreeBuilder<
   }
 
   static func build(
-    file: String,
     entities: [SyntaxTree<Syntax>.TopLevelEntity],
     context: inout FileContext
   ) -> [TopLevel] {
-    let scouting = Scout.lookaheadFile(
-      entities, file: file, scope: .file,
-      dependencies: context.dependencies
-    )
-    context.symbols.addLookaheads(scouting.symbols.map(\.0))
-    context.failedInitializers = .init(scouting.failedInitializers) { $0 + $1 }
-    return entities.flatMap {
+    entities.flatMap {
       visit(
         topLevelEntity: $0,
         context: &context[topLevel: $0]
