@@ -523,6 +523,8 @@ extension SemaTreeBuilder.Context {
       file: file
     )
 
+    diagnostics
+      .diagnose(.unresolvedSymbol(possibleStaticFunction), at: syntax)
     for note in notes {
       var note = note
       note.severity = .note
@@ -530,8 +532,6 @@ extension SemaTreeBuilder.Context {
         "While resolving \(possibleStaticFunction). \(note.message.value)"
       diagnostics.append(note)
     }
-    diagnostics
-      .diagnose(.unresolvedSymbol(possibleStaticFunction), at: syntax)
     return []
   }
 
