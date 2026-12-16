@@ -17,6 +17,9 @@ enum ImplicitKeyword {
   enum Annotation {
     static let implicit = "Implicit"
     static let implicitable = "Implicitable"
+    static let given = "Given"
+    static let spreadable = "Spreadable"
+    static let spread = "Spread"
   }
 
   enum Map {
@@ -35,6 +38,7 @@ enum ImplicitKeyword {
     static let spi = "_spi"
     static let mainActor = "MainActor"
     static let sendable = "Sendable"
+    static let propertyWrapper = "propertyWrapper"
   }
 
   static let importModuleName = "Implicits"

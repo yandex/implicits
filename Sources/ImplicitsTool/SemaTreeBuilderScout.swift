@@ -81,7 +81,7 @@ extension SemaTreeBuilder {
           Result(symbols: (
             dep.symbols + dep.reexports.flatMap {
               dependencies[$0]?.symbols ?? []
-            } + (decl.attributes.contains(where: \.isTestable) ? dep.testableSymbols : [])
+            } + (decl.isTestable ? dep.testableSymbols : [])
           ).map { ($0, .public) })
         } else {
           Result()
@@ -204,6 +204,11 @@ extension SemaTreeBuilder {
             decl, syntax: item.syntax, scope: scope, file: file,
             defaultVisibility: defaultVisibility
           )
+        case let .ifConfig(ifConfig):
+          result += lookaheadMemberBlock(
+            ifConfig.clauses.flatMap(\.body), scope: scope, file: file,
+            defaultVisibility: defaultVisibility
+          )
         }
       }
       return result
@@ -290,7 +295,7 @@ extension SyntaxTree.TypeDecl {
         }
       case .initializer, .declaration(.function),
            .declaration(.memberBlock), .declaration(.protocol),
-           .declaration(.type):
+           .declaration(.type), .ifConfig:
         break
       }
     }

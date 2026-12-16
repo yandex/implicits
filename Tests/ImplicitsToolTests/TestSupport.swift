@@ -157,6 +157,64 @@ func verify(
   return analysisRun.publicInterface
 }
 
+/// Analyzes source strings the way `verify` analyzes fixtures, including the
+/// module-interface round trip. Used when two modules must declare the same
+/// type name, which the shared compilation target cannot. Each dependency
+/// sees the interfaces of the dependencies listed before it.
+func analyzeSources(
+  _ source: String,
+  filename: String,
+  modulename: String,
+  dependencies: [(modulename: String, filename: String, source: String)] = [],
+  compilationConditions: CompilationConditionsConfig = .unknown,
+  sourceLocation: Testing.SourceLocation = #_sourceLocation
+) -> [Diagnostic] {
+  var interfaces = [ImplicitModuleInterface]()
+  for dependency in dependencies {
+    let interface = analyzeModule(
+      [(dependency.filename, dependency.source)],
+      modulename: dependency.modulename,
+      dependencies: interfaces,
+      compilationConditions: compilationConditions
+    ).publicInterface
+    do {
+      let bytes = try interface.testSerialize()
+      try interfaces.append(.testDeserialize(from: bytes, sourceLocation: sourceLocation))
+    } catch {
+      Issue.record("Serialization failed: \(error)", sourceLocation: sourceLocation)
+    }
+  }
+  return analyzeModule(
+    [(filename, source)], modulename: modulename, dependencies: interfaces,
+    compilationConditions: compilationConditions
+  ).diagnostics
+}
+
+func analyzeModule(
+  _ files: [(filename: String, source: String)],
+  modulename: String,
+  dependencies: [ImplicitModuleInterface] = [],
+  compilationConditions: CompilationConditionsConfig = .unknown
+) -> StaticAnalysis.Result {
+  StaticAnalysis.run(
+    files: files.map { .init(ast: Parser.parse(source: $0.source), filename: $0.filename) },
+    modulename: modulename,
+    dependencies: dependencies,
+    config: .init(compilationConditions: compilationConditions, traceUnresolved: false)
+  )
+}
+
+func expectNoDiagnostics(
+  _ diagnostics: [Diagnostic],
+  sourceLocation: Testing.SourceLocation = #_sourceLocation
+) {
+  #expect(
+    diagnostics.isEmpty,
+    "got:\n\(diagnostics.map { $0.swiftcLikeRender() }.joined(separator: "\n"))",
+    sourceLocation: sourceLocation
+  )
+}
+
 private enum DiagnosticErrorKind {
   case unexpectedDiagnostic
   case missingDiagnostic

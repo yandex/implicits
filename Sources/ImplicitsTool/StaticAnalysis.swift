@@ -91,14 +91,24 @@ public enum StaticAnalysis {
       diagnostics: &diagnostics
     )
 
+    let spreadTable = SpreadTable.build(
+      syntaxTrees.map(\.content),
+      module: modulename,
+      dependencies: dependencies,
+      diagnostics: &diagnostics
+    )
+
     let reqGraph = buildRequirementsGraph(
-      sema: Array(zip(syntaxTrees, semaTrees)),
+      sema: zip(syntaxTrees, semaTrees).map { file, sema in
+        (file, sema, testableImports: SpreadTable.testableImports(of: file.content))
+      },
       diagnostics: &diagnostics,
       dependencies: dependencies.flatMap { $0.symbols.map { symbol in
         (symbol.info.mapSyntax { .external($0) }, symbol.requirements)
       }} + dependencies.flatMap { $0.testableSymbols.map { symbol in
         (symbol.info.mapSyntax { .external($0) }, symbol.requirements)
-      }}
+      }},
+      spreadTable: spreadTable
     )
     let checked = reqGraph.resolveRequirements(
       diagnostics: &diagnostics,
@@ -119,14 +129,18 @@ public enum StaticAnalysis {
       syntaxTrees, scope: .module, dependencies: dependenciesForSema
     ).symbols.map { ($0.0.mapSyntax(\.codeLocation), $0.1) }
 
+    // Package declarations are in both lists.
+    let isExternal = { (v: Visibility) in v.moreOrEqualVisible(than: .package) }
+    let isTestable = { (v: Visibility) in
+      v.moreOrEqualVisible(than: .internal) && v.lessOrEqualVisible(than: .package)
+    }
     let externalSymbols = publicFunctions.compactMap {
-      $0.1.moreOrEqualVisible(than: .package) ? ImplicitModuleInterface.Symbol(
+      isExternal($0.1) ? ImplicitModuleInterface.Symbol(
         info: $0.0, requirements: externalFuncsWithImplicits[$0.0]
       ) : nil
     }
     let testableSymbols = publicFunctions.compactMap {
-      $0.1.moreOrEqualVisible(than: .internal) &&
-        $0.1.lessOrEqualVisible(than: .package) ? ImplicitModuleInterface.Symbol(
+      isTestable($0.1) ? ImplicitModuleInterface.Symbol(
           info: $0.0, requirements: testableFuncsWithImplicits[$0.0]
         ) : nil
     }
@@ -155,7 +169,9 @@ public enum StaticAnalysis {
       definedKeypathKeys: supportFile.keys
         .filter { $0.visibility.moreOrEqualVisible(than: .package) }
         .map { .init(name: $0.name, type: $0.type) },
-      reexportedModules: reexportedModules.map(\.moduleName)
+      reexportedModules: reexportedModules.map(\.moduleName),
+      spreadables: spreadTable.exported(where: isExternal),
+      testableSpreadables: spreadTable.exported(where: isTestable)
     )
 
     return Result(
