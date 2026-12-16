@@ -22,6 +22,11 @@ private func internalPrivateFunc(a: String, _: ImplicitScope) {
   var i: Private
 }
 
+struct TupleMembers {
+  // expected-note@+1 {{While resolving TupleMembers(). Unable to synthesize initializer with tuple member variable}}
+  var (j, k) = (0, 1)
+}
+
 struct IntPublic {}
 struct IntPrivate {}
 

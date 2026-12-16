@@ -43,7 +43,9 @@ extension SemaTreeBuilder {
           file: name,
           diagnostics: Diagnostics(),
           symbols: symbols,
-          failedInitializers: .init(scouting.failedInitializers) { $0 + $1 },
+          failedInitializers: failedInitializers.merging(
+            FailedInitializers(scouting.failedInitializers) { $0 + $1 }
+          ) { _, own in own },
           dependencies: dependencies,
           extensions: extensions
         )
