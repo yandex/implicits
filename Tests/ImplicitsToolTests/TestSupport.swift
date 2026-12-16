@@ -157,6 +157,20 @@ func verify(
   return analysisRun.publicInterface
 }
 
+/// Analyzes source strings the way `verify` analyzes fixtures.
+func analyzeModule(
+  _ files: [(filename: String, source: String)],
+  modulename: String,
+  compilationConditions: CompilationConditionsConfig = .unknown
+) -> StaticAnalysis.Result {
+  StaticAnalysis.run(
+    files: files.map { .init(ast: Parser.parse(source: $0.source), filename: $0.filename) },
+    modulename: modulename,
+    dependencies: [],
+    config: .init(compilationConditions: compilationConditions, traceUnresolved: false)
+  )
+}
+
 private enum DiagnosticErrorKind {
   case unexpectedDiagnostic
   case missingDiagnostic
