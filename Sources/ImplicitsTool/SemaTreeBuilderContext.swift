@@ -9,15 +9,18 @@ extension SemaTreeBuilder {
     var symbols = SymbolIndex()
     var failedInitializers = FailedInitializers()
     var dependencies: Dependencies
+    var propertyWrapperNames: Set<String>
 
     init(
       moduleName: String,
       dependencies: Dependencies,
-      enableExporting: Bool
+      enableExporting: Bool,
+      propertyWrapperNames: Set<String>
     ) {
       self.modulename = moduleName
       self.dependencies = dependencies
       self.enableExporting = enableExporting
+      self.propertyWrapperNames = propertyWrapperNames
     }
 
     subscript(
@@ -47,7 +50,8 @@ extension SemaTreeBuilder {
             FailedInitializers(scouting.failedInitializers) { $0 + $1 }
           ) { _, own in own },
           dependencies: dependencies,
-          extensions: extensions
+          extensions: extensions,
+          propertyWrapperNames: propertyWrapperNames
         )
       }
       set {
@@ -65,6 +69,7 @@ extension SemaTreeBuilder {
     var failedInitializers: FailedInitializers
     var dependencies: Dependencies
     var extensions: [SymbolNamespace: [SXT.Extension]]
+    var propertyWrapperNames: Set<String>
 
     subscript(
       topLevel topLevel: SyntaxTree<Syntax>.TopLevelEntity
@@ -83,7 +88,8 @@ extension SemaTreeBuilder {
           diagnostics: diagnostics,
           hasImplicitScope: false, dependencies: dependencies,
           enclosingType: enclosingType,
-          extensions: extensions
+          extensions: extensions,
+          propertyWrapperNames: propertyWrapperNames
         )
       }
       set {
@@ -135,6 +141,7 @@ extension SemaTreeBuilder {
     var dependencies: Dependencies
     var enclosingType: SXT.TypeDecl?
     var extensions: [SymbolNamespace: [SXT.Extension]]
+    var propertyWrapperNames: Set<String>
 
     init(
       modulename: String, enableExporting: Bool, file: String,
@@ -144,7 +151,8 @@ extension SemaTreeBuilder {
       hasImplicitScope _: Bool,
       dependencies: Dependencies,
       enclosingType: SXT.TypeDecl?,
-      extensions: [SymbolNamespace: [SXT.Extension]]
+      extensions: [SymbolNamespace: [SXT.Extension]],
+      propertyWrapperNames: Set<String>
     ) {
       self.moduleName = modulename
       self.file = file
@@ -155,6 +163,7 @@ extension SemaTreeBuilder {
       self.enableExporting = enableExporting
       self.enclosingType = enclosingType
       self.extensions = extensions
+      self.propertyWrapperNames = propertyWrapperNames
     }
 
     subscript(type type: SXT.TypeDecl, syntax: Syntax) -> Self {
@@ -192,7 +201,7 @@ extension SemaTreeBuilder {
           }
         case .initializer, .declaration(.function),
              .declaration(.memberBlock), .declaration(.protocol),
-             .declaration(.type):
+             .declaration(.type), .ifConfig:
           break
         }
       }
@@ -544,14 +553,9 @@ extension SemaTreeBuilder.Context {
       return nil
     }
     if candidates.count > 1 {
-      diagnostics
-        .diagnose(.ambiguousUseOf(matched.callableSignature), at: syntax)
-      for candidate in candidates {
-        diagnostics
-          .diagnose(
-            .foundCandidate, at: candidate.syntax, severity: .note
-          )
-      }
+      diagnostics.diagnoseAmbiguousUse(
+        of: matched.callableSignature, at: syntax, candidates: candidates.map(\.syntax)
+      )
       return nil
     }
     return matched.callableSignature
@@ -588,10 +592,7 @@ extension SemaTreeBuilder.Context {
       if rest.allSatisfy({ $0.0 == type.0 }) {
         return type.0
       } else {
-        diagnostics.diagnose(.ambiguousUseOf(type.1), at: syntax)
-        for t in types {
-          diagnostics.diagnose(.foundCandidate, at: t.2, severity: .note)
-        }
+        diagnostics.diagnoseAmbiguousUse(of: type.1, at: syntax, candidates: types.map(\.2))
         return nil
       }
     } else {

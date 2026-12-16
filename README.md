@@ -167,6 +167,9 @@ func appDidFinishLaunching() {
 
 In this example, we establish a dependency injection container where services are available to all components without explicit passing.
 
+A local `@Given var network = NetworkService()` declares a value the same way as `@Implicit var network = …`; it only
+writes to the scope and never reads from it.
+
 #### Nested Scopes
 
 Sometimes you need to add local implicit arguments without polluting the parent scope:
@@ -322,6 +325,34 @@ class App {
 ```
 
 This is equivalent to manually creating the derived implicit.
+
+#### Spreading a Provider's Fields with `@Spread`
+
+A provider often creates several objects that others need from the scope. Instead of one `@Implicit` declaration per
+field at every creation site, the provider's type marks what it gives, and the creator spreads it with one line:
+
+```swift
+@Spreadable
+final class PolicyProvider {
+  @Given(\.passmanEnabled) let passmanEnabled: ObservableVariable<Bool>  // named key
+  @Given let syncSettings: SyncSettings                                  // type key
+  let savingHistoryDisabled: ObservableVariable<Bool>                    // not given
+}
+
+func start(_ scope: ImplicitScope) {
+  let scope = scope.nested()
+  defer { scope.end() }
+  @Spread var policy = PolicyProvider() // passmanEnabled and SyncSettings
+  let settings = Settings(scope)        // reads them as before
+}
+```
+
+`@Spread var x = provider` means the same as the `@Implicit` declarations written in its place: every given field is
+read once, at that line, and written into the current scope. Rules:
+
+- `@Given` without a key needs an explicit type.
+- `@Given` works only in the body of a `@Spreadable` struct, class or enum, not in extensions.
+- Between a spread and an explicit `@Implicit` declaration of the same key, the later one wins.
 
 ## Build-Time Analysis
 

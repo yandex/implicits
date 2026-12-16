@@ -49,7 +49,8 @@ enum SemaTreeBuilder<
   ) -> [[TopLevel]] {
     var context = ModuleContext(
       moduleName: modulename, dependencies: dependencies,
-      enableExporting: enableExporting
+      enableExporting: enableExporting,
+      propertyWrapperNames: SXT.propertyWrapperNames(in: module.map(\.content))
     )
     let scouting = module.reduce(into: Scout.Result()) {
       $0 += Scout.lookaheadFile(
@@ -244,6 +245,8 @@ enum SemaTreeBuilder<
           case .protocol, .type:
             context.diagnose(.unsupportedSyntaxInProtocol, at: member.syntax)
           }
+        case let .ifConfig(ifConfig):
+          visit(members: ifConfig.clauses.flatMap(\.body))
         }
       }
     }
@@ -302,6 +305,12 @@ enum SemaTreeBuilder<
           )
         ),
         at: entity.syntax
+      )
+    case let .ifConfig(ifConfig):
+      visit(
+        memberBlockEntities: ifConfig.clauses.flatMap(\.body),
+        isEnclosigTypeFinal: isEnclosigTypeFinal,
+        context: &context // FIXME: [context]
       )
     }
   }
@@ -373,31 +382,15 @@ enum SemaTreeBuilder<
     syntax: Syntax,
     context: inout Context
   ) -> [CodeBlockItem] {
-    var result: [CodeBlockItem] = []
-    var lastConditionSyntax: Syntax?
-
-    for clause in ifConfig.clauses {
-      let conditionSyntax: Syntax
-      switch clause.condition {
-      case let .if(s):
-        lastConditionSyntax = s
-        conditionSyntax = s
-      case let .elif(s):
-        lastConditionSyntax = s
-        conditionSyntax = s
-      case .else:
-        conditionSyntax = lastConditionSyntax ?? syntax
-      }
-
-      let bodyItems = visit(codeBlockEntities: clause.body, context: &context)
-
-      result.append(CodeBlockItem(
+    ifConfig.clausesWithConditions(fallback: syntax).map { condition, body in
+      CodeBlockItem(
         syntax: syntax,
-        node: .unresolvedIfConfigBlock(condition: conditionSyntax, body: bodyItems)
-      ))
+        node: .unresolvedIfConfigBlock(
+          condition: condition,
+          body: visit(codeBlockEntities: body, context: &context)
+        )
+      )
     }
-
-    return result
   }
 
   private static func visit(
@@ -670,9 +663,36 @@ enum SemaTreeBuilder<
         context: &context
       )
     }
+    if attributes.isMarker(\.isGiven, precededByWrapperIn: context.propertyWrapperNames) {
+      context.diagnose(.givenMustBeOutermost, at: syntax)
+    }
+    if attributes.contains(where: \.isSpread) {
+      if attributes.isMarker(\.isSpread, precededByWrapperIn: context.propertyWrapperNames) {
+        // An outer wrapper would store the `Spread` wrapper, not the value.
+        context.diagnose(.spreadMustBeOutermost, at: syntax)
+      }
+      // Same inference as `@Implicit`: written type, `T(...)`, a typed local,
+      // parameter or `self.member`; anything else asks for an explicit type.
+      if binding.initializer == nil {
+        // Without a value the wrapper is never initialized and writes nothing.
+        context.diagnose(.spreadWithoutValue, at: syntax)
+      } else if let type = binding.type {
+        nestedNodes.append(.init(
+          syntax: syntax,
+          node: .spread(name: type.description, path: type.componentsWithoutGenerics() ?? [])
+        ))
+      } else if let initializer = binding.initializer,
+                let type = context.resolveVariableType(initializer.value, syntax: syntax) {
+        nestedNodes.append(.init(
+          syntax: syntax,
+          node: .spread(name: type.description, path: type.namespace.value?.value ?? [])
+        ))
+      }
+    }
     let implicit = analyzeBindingForImplicit(
       binding,
       attributes: attributes,
+      isLocal: true,
       context: &context
     )
     if let implicit {
@@ -1283,13 +1303,16 @@ enum SemaTreeBuilder<
     }
   }
 
+  /// A local `@Given var x = value` declares `x` as `@Implicit` does.
   private static func analyzeBindingForImplicit(
     _ binding: SXT.VariableDecl.Binding,
     attributes: SXT.Attributes,
+    isLocal: Bool = false,
     context: inout Context
   ) -> SMT.Implicit? {
     let implicit: SMT.Implicit? =
-      if let firstAttr = attributes.first, firstAttr.isImplicit {
+      if let firstAttr = attributes.first,
+         firstAttr.isImplicit || (isLocal && firstAttr.isGiven) {
         context.inferImplicit(
           attributeArguments: firstAttr.arguments,
           binding: binding
@@ -1696,6 +1719,15 @@ extension DiagnosticMessage {
 
   fileprivate static let wrapedImplicitValue: Self =
     "'@Implicit' property wrapper must be outermost"
+
+  static let givenMustBeOutermost: Self =
+    "'@Given' must be outermost"
+
+  fileprivate static let spreadMustBeOutermost: Self =
+    "'@Spread' must be outermost"
+
+  fileprivate static let spreadWithoutValue: Self =
+    "'@Spread' variable must have an initial value"
 
   fileprivate static let storedPropertyInSetMode: Self =
     "Stored Implicit property cannot have initial value"
