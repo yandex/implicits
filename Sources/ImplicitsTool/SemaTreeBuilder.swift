@@ -49,7 +49,8 @@ enum SemaTreeBuilder<
   ) -> [[TopLevel]] {
     var context = ModuleContext(
       moduleName: modulename, dependencies: dependencies,
-      enableExporting: enableExporting
+      enableExporting: enableExporting,
+      propertyWrapperNames: SXT.propertyWrapperNames(in: module.map(\.content))
     )
     let scouting = module.reduce(into: Scout.Result()) {
       $0 += Scout.lookaheadFile(
@@ -670,9 +671,13 @@ enum SemaTreeBuilder<
         context: &context
       )
     }
+    if attributes.isMarker(\.isGiven, precededByWrapperIn: context.propertyWrapperNames) {
+      context.diagnose(.givenMustBeOutermost, at: syntax)
+    }
     let implicit = analyzeBindingForImplicit(
       binding,
       attributes: attributes,
+      isLocal: true,
       context: &context
     )
     if let implicit {
@@ -1283,13 +1288,16 @@ enum SemaTreeBuilder<
     }
   }
 
+  /// A local `@Given var x = value` declares `x` as `@Implicit` does.
   private static func analyzeBindingForImplicit(
     _ binding: SXT.VariableDecl.Binding,
     attributes: SXT.Attributes,
+    isLocal: Bool = false,
     context: inout Context
   ) -> SMT.Implicit? {
     let implicit: SMT.Implicit? =
-      if let firstAttr = attributes.first, firstAttr.isImplicit {
+      if let firstAttr = attributes.first,
+         firstAttr.isImplicit || (isLocal && firstAttr.isGiven) {
         context.inferImplicit(
           attributeArguments: firstAttr.arguments,
           binding: binding
@@ -1696,6 +1704,9 @@ extension DiagnosticMessage {
 
   fileprivate static let wrapedImplicitValue: Self =
     "'@Implicit' property wrapper must be outermost"
+
+  fileprivate static let givenMustBeOutermost: Self =
+    "'@Given' must be outermost"
 
   fileprivate static let storedPropertyInSetMode: Self =
     "Stored Implicit property cannot have initial value"

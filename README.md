@@ -167,6 +167,9 @@ func appDidFinishLaunching() {
 
 In this example, we establish a dependency injection container where services are available to all components without explicit passing.
 
+A local `@Given var network = NetworkService()` declares a value the same way as `@Implicit var network = …`; it only
+writes to the scope and never reads from it.
+
 #### Nested Scopes
 
 Sometimes you need to add local implicit arguments without polluting the parent scope:
