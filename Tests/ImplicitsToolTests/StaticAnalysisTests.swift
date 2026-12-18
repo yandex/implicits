@@ -119,6 +119,10 @@ struct StaticAnalysisTests {
     verify(file: "if_config_code_block.swift", compilationConditions: ["A", "B", "C"])
   }
 
+  @Test func `local given`() {
+    verify(file: "given.swift")
+  }
+
   @Test func `immediate closure`() {
     verify(file: "immediate_closure.swift")
   }

@@ -9,15 +9,18 @@ extension SemaTreeBuilder {
     var symbols = SymbolIndex()
     var failedInitializers = FailedInitializers()
     var dependencies: Dependencies
+    var propertyWrapperNames: Set<String>
 
     init(
       moduleName: String,
       dependencies: Dependencies,
-      enableExporting: Bool
+      enableExporting: Bool,
+      propertyWrapperNames: Set<String>
     ) {
       self.modulename = moduleName
       self.dependencies = dependencies
       self.enableExporting = enableExporting
+      self.propertyWrapperNames = propertyWrapperNames
     }
 
     subscript(
@@ -47,7 +50,8 @@ extension SemaTreeBuilder {
             FailedInitializers(scouting.failedInitializers) { $0 + $1 }
           ) { _, own in own },
           dependencies: dependencies,
-          extensions: extensions
+          extensions: extensions,
+          propertyWrapperNames: propertyWrapperNames
         )
       }
       set {
@@ -65,6 +69,7 @@ extension SemaTreeBuilder {
     var failedInitializers: FailedInitializers
     var dependencies: Dependencies
     var extensions: [SymbolNamespace: [SXT.Extension]]
+    var propertyWrapperNames: Set<String>
 
     subscript(
       topLevel topLevel: SyntaxTree<Syntax>.TopLevelEntity
@@ -83,7 +88,8 @@ extension SemaTreeBuilder {
           diagnostics: diagnostics,
           hasImplicitScope: false, dependencies: dependencies,
           enclosingType: enclosingType,
-          extensions: extensions
+          extensions: extensions,
+          propertyWrapperNames: propertyWrapperNames
         )
       }
       set {
@@ -135,6 +141,7 @@ extension SemaTreeBuilder {
     var dependencies: Dependencies
     var enclosingType: SXT.TypeDecl?
     var extensions: [SymbolNamespace: [SXT.Extension]]
+    var propertyWrapperNames: Set<String>
 
     init(
       modulename: String, enableExporting: Bool, file: String,
@@ -144,7 +151,8 @@ extension SemaTreeBuilder {
       hasImplicitScope _: Bool,
       dependencies: Dependencies,
       enclosingType: SXT.TypeDecl?,
-      extensions: [SymbolNamespace: [SXT.Extension]]
+      extensions: [SymbolNamespace: [SXT.Extension]],
+      propertyWrapperNames: Set<String>
     ) {
       self.moduleName = modulename
       self.file = file
@@ -155,6 +163,7 @@ extension SemaTreeBuilder {
       self.enableExporting = enableExporting
       self.enclosingType = enclosingType
       self.extensions = extensions
+      self.propertyWrapperNames = propertyWrapperNames
     }
 
     subscript(type type: SXT.TypeDecl, syntax: Syntax) -> Self {

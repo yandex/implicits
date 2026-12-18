@@ -28,7 +28,7 @@ func fetch(_ scope: ImplicitScope) {
 **Rules:**
 - `ImplicitScope` — last argument, no parameter label
 - Always `defer { scope.end() }` after creating a scope
-- Declaration: `@Implicit var x = value` (with initializer)
+- Declaration: `@Implicit var x = value` or `@Given var x = value` (with initializer)
 - Retrieval: `@Implicit() var x: Type` (no initializer, explicit type)
 - Missing implicit = compile-time error
 
